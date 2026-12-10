@@ -51,9 +51,16 @@ NO_EVENT_YET = "CloudTrail has no {event} event for {resource} yet. A new event 
 NO_PUBLIC_ADDRESS = "The EC2 instance {instance} has no public IPv4 address."
 PAGE_DID_NOT_LOAD = "The page at {url} did not load. The error is shown under the calls cg made."
 PAGE_TEXT_MISSING = "The page at {url} loaded, but it does not show the text: {text}"
+NOT_ATTACHED = "The EBS volume {volume} is not attached to the EC2 instance {instance}."
+NOT_COMPLETED = "The EBS snapshot {snapshot} reads {state}. It should read completed."
+OTHER_VOLUME = "The EBS snapshot {snapshot} was taken of a different EBS volume, {found}. It should be of {wanted}."
 
 # Names for the kinds of resources, as the notes above use them
 SECURITY_GROUP = "security group"
 SECURITY_GROUPS = "security groups"
 EC2_INSTANCE = "EC2 instance"
 EC2_INSTANCES = "EC2 instances"
+EBS_VOLUME = "EBS volume"
+EBS_VOLUMES = "EBS volumes"
+EBS_SNAPSHOT = "EBS snapshot"
+EBS_SNAPSHOTS = "EBS snapshots"

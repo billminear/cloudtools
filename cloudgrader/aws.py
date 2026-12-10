@@ -148,6 +148,17 @@ class Aws:
         found = [instance for reservation in response["Reservations"] for instance in reservation["Instances"]]
         return only_one(found, tag, messages.EC2_INSTANCE, messages.EC2_INSTANCES)
 
+    def volume(self, tag):
+        """Return the one EBS volume with this tag."""
+        response = self.call("ec2", "DescribeVolumes", Filters=[tag_filter(tag)])
+        return only_one(response["Volumes"], tag, messages.EBS_VOLUME, messages.EBS_VOLUMES)
+
+    def snapshot(self, tag):
+        """Return the one EBS snapshot with this tag."""
+        # Without OwnerIds, AWS also looks through every public snapshot.
+        response = self.call("ec2", "DescribeSnapshots", OwnerIds=["self"], Filters=[tag_filter(tag)])
+        return only_one(response["Snapshots"], tag, messages.EBS_SNAPSHOT, messages.EBS_SNAPSHOTS)
+
     def instance_connect_prefix_list(self):
         """Return the ID of this Region's EC2 Instance Connect prefix list (IPv4)."""
         name = f"com.amazonaws.{self.region}.ec2-instance-connect"
