@@ -3,6 +3,7 @@
 1. Aws.call refuses any operation that is not a Describe, List, Get, or Lookup.
 2. Every AWS call written in the code names a read-only operation.
 3. Only aws.py makes boto3 clients, so no call can go around Aws.call.
+4. Only aws.py opens web connections, and each one only sends a GET.
 """
 
 import re
@@ -48,6 +49,20 @@ class ReadOnlyTest(unittest.TestCase):
                 self.assertNotIn("boto3", text)
                 self.assertNotIn(".client(", text)
                 self.assertNotIn(".resource(", text)
+
+    def test_only_aws_py_opens_web_connections(self):
+        for path in source_files():
+            text = path.read_text(encoding="utf-8")
+            with self.subTest(file=path.name):
+                self.assertNotIn("urllib", text)
+                if path.name != "aws.py":
+                    self.assertNotIn("http.client", text)
+
+    def test_web_connections_only_send_get(self):
+        text = (CLOUDGRADER / "aws.py").read_text(encoding="utf-8")
+        methods = re.findall(r"""\.request\(\s*["'](\w+)["']""", text)
+        self.assertEqual(methods, ["GET"])
+        self.assertEqual(text.count(".request("), len(methods))
 
 
 if __name__ == "__main__":

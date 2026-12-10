@@ -164,6 +164,7 @@ class ScreenTest(unittest.TestCase):
         calls = [
             aws.Call("aws sts get-caller-identity", output=IDENTITY),
             aws.Call("aws ec2 describe-vpcs", error="Denied."),
+            aws.Call("curl http://203.0.113.10/", output="<h1>Example</h1>\n<p>Text</p>"),
         ]
         text = cg.report(RUN, SAMPLE_RESULTS, calls)
         self.assertNotIn("\033[", text)
@@ -172,6 +173,7 @@ class ScreenTest(unittest.TestCase):
         self.assertIn("        A note.\n", text)
         self.assertIn("[1] aws sts get-caller-identity\n{\n", text)
         self.assertIn("[2] aws ec2 describe-vpcs\n" + messages.CALL_ERROR + "\nDenied.", text)
+        self.assertIn("[3] curl http://203.0.113.10/\n<h1>Example</h1>\n<p>Text</p>\n", text)
 
 
 class RunCriterionTest(unittest.TestCase):

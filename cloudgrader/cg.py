@@ -243,7 +243,7 @@ def screen(run, results, color=False):
 
 
 def report(run, results, calls):
-    """The report: the screen's text, the notes, then every AWS call."""
+    """The report: the screen's text, the notes, then every call."""
     lines = [
         screen(run, results),
         "",
@@ -266,6 +266,8 @@ def report(run, results, calls):
         lines += ["", f"[{number}] {call.cli}"]
         if call.error:
             lines += [messages.CALL_ERROR, call.error]
+        elif isinstance(call.output, str):  # a web page's text
+            lines.append(call.output)
         else:
             lines.append(json.dumps(call.output, indent=4, default=iso_time))
     return "\n".join(lines) + "\n"
