@@ -1,0 +1,278 @@
+"""Tests for cg.py: the command line, the version check, scoring, the screen, and the report."""
+
+import io
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from helpers import IDENTITY, StubbedAws  # first: it sets the import path
+
+import aws
+import cg
+import messages
+
+VERSION = "2020.01.01 (abc1234)"
+
+RUN = {
+    "version": VERSION,
+    "lab": 1,
+    "tickets": "EXAMPLE",
+    "account": IDENTITY["Account"],
+    "arn": IDENTITY["Arn"],
+    "time": "2020-01-01 00:00 UTC",
+}
+
+SAMPLE_RESULTS = [
+    cg.Result("The first example works.", True),
+    cg.Result("The second example works.", True),
+    cg.Result("The third example works.", False, "A note."),
+    cg.Result("The fourth example works.", True),
+]
+
+
+# A made-up check file with two criteria
+
+
+@aws.criterion("The example security group exists.")
+def group_exists(aws_object):
+    aws_object.security_group(tag=("color", "blue"))
+    return True
+
+
+@aws.criterion("The example EC2 instance is running.")
+def instance_runs(aws_object):
+    return aws_object.instance(tag=("color", "blue"))["State"]["Name"] == "running"
+
+
+CHECK_FILE = SimpleNamespace(TICKETS="EXAMPLE", first=group_exists, second=instance_runs)
+
+
+def results(met, graded):
+    """Make a list of results with this many met."""
+    return [cg.Result("criterion", number < met) for number in range(graded)]
+
+
+def quietly(function, *args):
+    """Run a function, returning its result and what it printed."""
+    printed = io.StringIO()
+    with redirect_stdout(printed):
+        value = function(*args)
+    return value, printed.getvalue()
+
+
+class ParseLabTest(unittest.TestCase):
+    def test_a_lab_number(self):
+        self.assertEqual(quietly(cg.parse_lab, ["1"])[0], 1)
+        self.assertEqual(quietly(cg.parse_lab, ["01"])[0], 1)
+        self.assertEqual(quietly(cg.parse_lab, [str(cg.LAST_LAB)])[0], cg.LAST_LAB)
+
+    def test_no_number_prints_usage(self):
+        value, printed = quietly(cg.parse_lab, [])
+        self.assertIsNone(value)
+        self.assertIn(messages.USAGE, printed)
+
+    def test_a_number_out_of_range(self):
+        for text in ["0", str(cg.LAST_LAB + 1), "one", "-1"]:
+            with self.subTest(text=text):
+                value, printed = quietly(cg.parse_lab, [text])
+                self.assertIsNone(value)
+                self.assertIn(messages.NOT_A_LAB.format(text=text, last=cg.LAST_LAB), printed)
+
+
+class LoadLabTest(unittest.TestCase):
+    def test_a_missing_check_file_is_none(self):
+        self.assertIsNone(cg.load_lab(99))
+
+    def test_every_check_file_loads_with_criteria(self):
+        paths = list((cg.REPO / "cloudgrader" / "labs").glob("lab*.py"))
+        self.assertGreater(len(paths), 0, "the search found no check files, so it is not working")
+        for path in paths:
+            with self.subTest(file=path.name):
+                check_file = cg.load_lab(int(path.stem.removeprefix("lab")))
+                self.assertTrue(check_file.TICKETS)
+                self.assertGreater(len(cg.criteria(check_file)), 0)
+
+
+class VersionCheckTest(unittest.TestCase):
+    def fake_git(self, ls_remote, is_ancestor):
+        """Stand in for git: ls-remote prints a commit, merge-base passes or fails."""
+
+        def git(repo, *args):
+            if args[0] == "ls-remote":
+                return ls_remote
+            if args[0] == "merge-base":
+                return "" if is_ancestor else None
+            raise AssertionError(f"unexpected git command {args}")
+
+        return git
+
+    def test_current(self):
+        with mock.patch.object(cg, "git", self.fake_git("abc1234\tHEAD\n", True)):
+            self.assertEqual(cg.check_version(Path(".")), "current")
+
+    def test_behind(self):
+        with mock.patch.object(cg, "git", self.fake_git("abc1234\tHEAD\n", False)):
+            self.assertEqual(cg.check_version(Path(".")), "behind")
+
+    def test_github_cannot_be_reached(self):
+        with mock.patch.object(cg, "git", self.fake_git(None, True)):
+            self.assertEqual(cg.check_version(Path(".")), "unknown")
+
+    def test_version_string(self):
+        with mock.patch.object(cg, "git", lambda repo, *args: "2020.01.01 abc1234\n"):
+            self.assertEqual(cg.version(Path(".")), VERSION)
+
+
+class ScoreTest(unittest.TestCase):
+    def test_scores(self):
+        cases = [(3, 4, 7.5), (4, 4, 10.0), (0, 4, 0.0), (2, 3, 6.7), (1, 3, 3.3), (1, 8, 1.3)]
+        for met, graded, expected in cases:
+            with self.subTest(met=met, graded=graded):
+                self.assertEqual(cg.score(results(met, graded)), expected)
+
+    def test_score_bar(self):
+        self.assertEqual(cg.score_bar(7.5), "[███████▌  ]")
+        self.assertEqual(cg.score_bar(10.0), "[██████████]")
+        self.assertEqual(cg.score_bar(0.0), "[          ]")
+
+
+class ScreenTest(unittest.TestCase):
+    def test_screen_layout(self):
+        rule = " " + cg.RULE
+        score = messages.SCORE.format(score="7.5", bar="[███████▌  ]", met=3, graded=4)
+        expected = "\n".join([
+            " " + messages.TITLE.format(version=VERSION, lab=1, tickets="EXAMPLE"),
+            " " + messages.ACCOUNT_LINE.format(account="123456789012", time="2020-01-01 00:00 UTC"),
+            rule,
+            "  PASS  The first example works.",
+            "  PASS  The second example works.",
+            "  FAIL  The third example works.",
+            "  PASS  The fourth example works.",
+            rule,
+            "  " + score,
+        ])
+        self.assertEqual(cg.screen(RUN, SAMPLE_RESULTS), expected)
+
+    def test_color_wraps_only_the_word(self):
+        line = cg.result_line(SAMPLE_RESULTS[2], color=True)
+        self.assertEqual(line, f"  {cg.RED}FAIL{cg.RESET}  {SAMPLE_RESULTS[2].text}")
+
+    def test_report_has_no_color_and_holds_notes_and_calls(self):
+        calls = [
+            aws.Call("aws sts get-caller-identity", output=IDENTITY),
+            aws.Call("aws ec2 describe-vpcs", error="Denied."),
+        ]
+        text = cg.report(RUN, SAMPLE_RESULTS, calls)
+        self.assertNotIn("\033[", text)
+        self.assertIn(messages.CALLER_LINE.format(arn=RUN["arn"]), text)
+        self.assertIn("  cg 1\n", text)
+        self.assertIn("        A note.\n", text)
+        self.assertIn("[1] aws sts get-caller-identity\n{\n", text)
+        self.assertIn("[2] aws ec2 describe-vpcs\n" + messages.CALL_ERROR + "\nDenied.", text)
+
+
+class RunCriterionTest(unittest.TestCase):
+    def test_a_problem_fails_with_its_note(self):
+        def check(aws_object):
+            raise aws.Problem("What went wrong.")
+
+        check.criterion = "A criterion."
+        result = cg.run_criterion(check, None)
+        self.assertEqual((result.passed, result.note), (False, "What went wrong."))
+
+    def test_an_aws_error_fails(self):
+        def check(aws_object):
+            raise aws.AwsError("denied")
+
+        check.criterion = "A criterion."
+        result = cg.run_criterion(check, None)
+        self.assertEqual((result.passed, result.note), (False, messages.AWS_ERROR))
+
+    def test_a_bug_fails_without_stopping_cg(self):
+        def check(aws_object):
+            return {}["missing"]
+
+        check.criterion = "A criterion."
+        result = cg.run_criterion(check, None)
+        self.assertFalse(result.passed)
+        self.assertIn("KeyError", result.note)
+
+
+class MainTest(unittest.TestCase):
+    """cg from start to finish, with the Stubber in place of AWS and a made-up check file."""
+
+    def setUp(self):
+        self.reports = tempfile.TemporaryDirectory()
+        self.addCleanup(self.reports.cleanup)
+        self.stubbed = StubbedAws()
+        self.replace("REPORTS", Path(self.reports.name))
+        self.replace("check_version", lambda repo: "current")
+        self.replace("version", lambda repo: VERSION)
+        self.replace("load_lab", lambda lab: CHECK_FILE)
+        self.replace("Aws", lambda: self.stubbed.aws)
+
+    def replace(self, name, stand_in):
+        """Swap one part of cg for a stand-in until the test ends."""
+        patch = mock.patch.object(cg, name, stand_in)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def answer(self, groups):
+        """Queue an answer for every call the made-up check file causes, in order."""
+        instance = {"InstanceId": "i-example", "State": {"Name": "running"}}
+        self.stubbed.answer("sts", "get_caller_identity", dict(IDENTITY))
+        self.stubbed.answer("ec2", "describe_security_groups", {"SecurityGroups": groups})
+        self.stubbed.answer("ec2", "describe_instances", {"Reservations": [{"Instances": [instance]}]})
+
+    def test_everything_passes_and_saves_the_report(self):
+        self.answer(groups=[{"GroupId": "sg-example"}])
+        code, printed = quietly(cg.main, ["1"])
+        self.stubbed.check_all_used()
+        self.assertEqual(code, 0)
+        self.assertEqual(printed.count("  PASS  "), 2)
+        self.assertIn(messages.SAVED.format(path="~/lab-reports/lab-01-report.txt"), printed)
+        self.assertNotIn(messages.SEE_REPORT, printed)
+        report = (Path(self.reports.name) / "lab-01-report.txt").read_text(encoding="utf-8")
+        self.assertIn("[3] aws ec2 describe-instances", report)
+
+    def test_a_fail_with_a_note_points_to_the_report(self):
+        self.answer(groups=[])
+        code, printed = quietly(cg.main, ["1"])
+        self.stubbed.check_all_used()
+        self.assertEqual(code, 0)
+        self.assertEqual(printed.count("  PASS  "), 1)
+        self.assertEqual(printed.count("  FAIL  "), 1)
+        self.assertIn("  " + messages.SEE_REPORT, printed)
+
+    def test_an_old_copy_grades_nothing(self):
+        self.replace("check_version", lambda repo: "behind")
+        code, printed = quietly(cg.main, ["1"])
+        self.assertEqual(code, 1)
+        self.assertIn(messages.PULL_COMMAND, printed)
+        self.assertEqual(self.stubbed.aws.calls, [])
+
+    def test_no_github_grades_nothing(self):
+        self.replace("check_version", lambda repo: "unknown")
+        code, printed = quietly(cg.main, ["1"])
+        self.assertEqual(code, 1)
+        self.assertIn(messages.CANNOT_CHECK, printed)
+        self.assertEqual(self.stubbed.aws.calls, [])
+
+    def test_a_lab_without_a_check_file(self):
+        self.replace("load_lab", lambda lab: None)
+        code, printed = quietly(cg.main, ["1"])
+        self.assertEqual(code, 1)
+        self.assertIn(messages.NO_CHECK_FILE.format(lab=1), printed)
+
+    def test_no_account_grades_nothing(self):
+        self.stubbed.refuse("sts", "get_caller_identity", code="ExpiredToken")
+        code, printed = quietly(cg.main, ["1"])
+        self.assertEqual(code, 1)
+        self.assertIn(messages.NO_ACCOUNT, printed)
+
+
+if __name__ == "__main__":
+    unittest.main()
