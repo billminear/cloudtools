@@ -1,6 +1,9 @@
 """Tests for aws.py: the CLI line builder, the call record, and the lookups."""
 
+import http.server
+import threading
 import unittest
+from unittest import mock
 
 from helpers import IDENTITY, StubbedAws  # first: it sets the import path
 
@@ -121,6 +124,81 @@ class RegionFlagTest(unittest.TestCase):
         stubbed.answer("sts", "get_caller_identity", dict(IDENTITY))
         stubbed.aws.call("sts", "GetCallerIdentity")
         self.assertEqual(stubbed.aws.calls[0].cli, f"aws sts get-caller-identity --region {aws.DEFAULT_REGION}")
+
+
+class ExampleSite(http.server.BaseHTTPRequestHandler):
+    """A small web server on this computer. It answers with its status and page."""
+
+    status = 200
+    page = "<h1>Example</h1>"
+
+    def do_GET(self):
+        self.send_response(self.status)
+        self.end_headers()
+        self.wfile.write(self.page.encode("utf-8"))
+
+    def log_message(self, *args):
+        pass  # keep the test output quiet
+
+
+class PageTest(unittest.TestCase):
+    def setUp(self):
+        self.aws = StubbedAws().aws
+
+    def start_site(self, status=200):
+        """Start the web server on any free port. Returns its host and port."""
+        handler = type("Handler", (ExampleSite,), {"status": status})
+        site = http.server.HTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=site.serve_forever, daemon=True).start()
+        self.addCleanup(site.server_close)
+        self.addCleanup(site.shutdown)
+        return f"127.0.0.1:{site.server_port}"
+
+    def test_a_page_with_the_text(self):
+        host = self.start_site()
+        self.assertTrue(self.aws.page_shows(host, "Example"))
+        self.assertEqual(self.aws.calls[0].cli, f"curl http://{host}/")
+        self.assertEqual(self.aws.calls[0].output, ExampleSite.page)
+
+    def test_a_page_without_the_text(self):
+        host = self.start_site()
+        with self.assertRaises(aws.Problem) as caught:
+            self.aws.page_shows(host, "Other")
+        self.assertEqual(
+            str(caught.exception),
+            messages.PAGE_TEXT_MISSING.format(url=f"http://{host}/", text="Other"),
+        )
+
+    def test_an_error_page_does_not_count(self):
+        host = self.start_site(status=404)
+        with self.assertRaises(aws.Problem) as caught:
+            self.aws.page_shows(host, "Example")
+        self.assertEqual(str(caught.exception), messages.PAGE_DID_NOT_LOAD.format(url=f"http://{host}/"))
+        self.assertEqual(self.aws.calls[0].error, "HTTP 404 Not Found")
+
+    def test_no_answer_is_kept_for_the_report(self):
+        with mock.patch.object(aws, "get_page", side_effect=TimeoutError("timed out")):
+            with self.assertRaises(aws.Problem):
+                self.aws.page_shows("203.0.113.10", "Example")
+        self.assertEqual(self.aws.calls[0].error, "timed out")
+
+    def test_the_same_page_is_loaded_once(self):
+        with mock.patch.object(aws, "get_page", return_value="Example") as get_page:
+            self.aws.page_shows("203.0.113.10", "Example")
+            self.aws.page_shows("203.0.113.10", "Example")
+        get_page.assert_called_once()
+        self.assertEqual(len(self.aws.calls), 1)
+
+
+class PublicAddressTest(unittest.TestCase):
+    def test_an_address(self):
+        instance = {"InstanceId": "i-example", "PublicIpAddress": "203.0.113.10"}
+        self.assertEqual(StubbedAws().aws.public_address(instance), "203.0.113.10")
+
+    def test_no_address(self):
+        with self.assertRaises(aws.Problem) as caught:
+            StubbedAws().aws.public_address({"InstanceId": "i-example"})
+        self.assertEqual(str(caught.exception), messages.NO_PUBLIC_ADDRESS.format(instance="i-example"))
 
 
 class OnlyOneTest(unittest.TestCase):

@@ -5,9 +5,11 @@ down the AWS CLI command that does the same thing, and keeps what AWS
 returned, for the report. It refuses any call that could change the account.
 
 The lookups the check files share (find a resource by its tag, read a
-security group's rules, search CloudTrail) are methods on Aws too.
+security group's rules, search CloudTrail, load a web page) are methods on
+Aws too.
 """
 
+import http.client
 import json
 import shlex
 from dataclasses import dataclass
@@ -31,6 +33,10 @@ CLI_SERVICE_NAMES = {"s3": "s3api"}
 # instance, such as one from a retry, is left out.
 LIVE_STATES = ["pending", "running", "stopping", "stopped"]
 
+# Loading a web page
+PAGE_TIMEOUT = 10  # seconds to wait for an answer
+PAGE_LIMIT = 100_000  # the most bytes of a page to read
+
 
 class AwsError(Exception):
     """An AWS call failed. The error is kept with the call, for the report."""
@@ -46,10 +52,10 @@ class CannotPrint(Exception):
 
 @dataclass
 class Call:
-    """One AWS call, as the report shows it."""
+    """One AWS call or page load, as the report shows it."""
 
     cli: str
-    output: dict = None
+    output: dict | str = None  # what AWS returned, or a web page's text
     error: str = None
 
 
@@ -75,7 +81,7 @@ class Aws:
         self.region = region
         self.calls = []  # every Call, in order, for the report
         self._clients = {}
-        self._done = {}  # each call's Call, so a repeat is not sent again
+        self._done = {}  # each Call already made, so a repeat is not sent again
 
     def client(self, service):
         """Return the boto3 client for a service, made once."""
@@ -183,8 +189,56 @@ class Aws:
             return True
         raise Problem(messages.NO_EVENT_YET.format(event=event_name, resource=resource_id))
 
+    def public_address(self, instance):
+        """Return an EC2 instance's public IPv4 address."""
+        # A stopped EC2 instance has no PublicIpAddress in its description.
+        address = instance.get("PublicIpAddress")
+        if not address:
+            raise Problem(messages.NO_PUBLIC_ADDRESS.format(instance=instance["InstanceId"]))
+        return address
+
+    def page_shows(self, host, text):
+        """True if the web page at this host loads over HTTP and holds this text."""
+        url = f"http://{host}/"
+        if text not in self.page(host, url):
+            raise Problem(messages.PAGE_TEXT_MISSING.format(url=url, text=text))
+        return True
+
+    def page(self, host, url):
+        """Load a web page and return its text, recorded for the report like a call."""
+        key = ("page", url)
+        if key not in self._done:
+            record = Call(f"curl {url}")
+            self.calls.append(record)
+            self._done[key] = record
+            try:
+                record.output = get_page(host)
+            except (OSError, http.client.HTTPException) as error:
+                record.error = str(error) or repr(error)
+
+        record = self._done[key]
+        if record.error:
+            raise Problem(messages.PAGE_DID_NOT_LOAD.format(url=url))
+        return record.output
+
 
 # Helpers for the lookups above
+
+
+def get_page(host):
+    """Return the text of the page a web server gives for GET /.
+
+    Only a 200 answer counts. A redirect is not followed.
+    """
+    connection = http.client.HTTPConnection(host, timeout=PAGE_TIMEOUT)
+    try:
+        connection.request("GET", "/")
+        response = connection.getresponse()
+        if response.status != 200:
+            raise http.client.HTTPException(f"HTTP {response.status} {response.reason}")
+        return response.read(PAGE_LIMIT).decode("utf-8", errors="replace")
+    finally:
+        connection.close()
 
 
 def tag_filter(tag):
