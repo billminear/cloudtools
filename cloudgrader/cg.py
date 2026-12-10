@@ -1,0 +1,288 @@
+"""cg: grade a lab build against its ticket's acceptance criteria.
+
+Run it in AWS CloudShell with the lab number:  cg 3
+
+It checks that this copy is up to date, runs the lab's check file,
+prints PASS or FAIL for each criterion and the score, and saves a report
+in ~/lab-reports/. It only reads the AWS account.
+"""
+
+import importlib
+import json
+import os
+import subprocess
+import sys
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from fractions import Fraction
+from pathlib import Path
+
+import messages
+from aws import Aws, AwsError, Problem
+
+REPO = Path(__file__).resolve().parent.parent  # the cloudtools folder
+REPORTS = Path.home() / "lab-reports"
+LAST_LAB = 13
+
+RULE = "─" * 62
+PARTIAL_BLOCKS = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"]  # 1/8 to 7/8 of a cell
+GREEN = "\033[1;32m"
+RED = "\033[1;31m"
+RESET = "\033[0m"
+
+
+@dataclass
+class Result:
+    """One criterion's outcome."""
+
+    text: str
+    passed: bool
+    note: str = None  # why it failed, when cg knows
+
+
+def main(args):
+    """Run cg. Returns the exit code."""
+    use_utf8_output()
+
+    lab = parse_lab(args)
+    if lab is None:
+        return 2
+
+    status = check_version(REPO)
+    if status == "behind":
+        print(messages.BEHIND)
+        print(messages.RUN_TO_UPDATE)
+        print("  " + messages.PULL_COMMAND)
+        return 1
+    if status == "unknown":
+        print(messages.CANNOT_CHECK)
+        print(messages.TRY_AGAIN)
+        return 1
+
+    check_file = load_lab(lab)
+    if check_file is None:
+        print(messages.NO_CHECK_FILE.format(lab=lab))
+        return 1
+
+    aws = Aws()
+    try:
+        identity = aws.call("sts", "GetCallerIdentity")
+    except AwsError:
+        print(messages.NO_ACCOUNT)
+        print(messages.START_SESSION)
+        return 1
+
+    results = [run_criterion(check, aws) for check in criteria(check_file)]
+    run = {
+        "version": version(REPO),
+        "lab": lab,
+        "tickets": check_file.TICKETS,
+        "account": identity["Account"],
+        "arn": identity["Arn"],
+        "time": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+    }
+
+    print(screen(run, results, color=use_color()))
+    if any(result.note for result in results):
+        print("  " + messages.SEE_REPORT)
+    path = REPORTS / f"lab-{lab:02d}-report.txt"
+    try:
+        save_report(path, report(run, results, aws.calls))
+    except OSError as error:
+        print("  " + messages.CANNOT_SAVE.format(error=error))
+        return 1
+    print("  " + messages.SAVED.format(path=f"~/lab-reports/{path.name}"))
+    return 0
+
+
+# Starting up
+
+
+def use_utf8_output():
+    """Print the screen's lines and blocks even where the terminal defaults to another encoding."""
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except (AttributeError, ValueError):
+        pass
+
+
+def parse_lab(args):
+    """Return the lab number from the command line, or None after printing help."""
+    if len(args) != 1:
+        print(messages.USAGE)
+        return None
+    text = args[0]
+    if not text.isdigit() or not 1 <= int(text) <= LAST_LAB:
+        print(messages.NOT_A_LAB.format(text=text, last=LAST_LAB))
+        print(messages.USAGE)
+        return None
+    return int(text)
+
+
+def load_lab(lab):
+    """Import the lab's check file, such as labs/lab03.py. None if there is none."""
+    name = f"labs.lab{lab:02d}"
+    try:
+        return importlib.import_module(name)
+    except ModuleNotFoundError as error:
+        if error.name == name:
+            return None
+        raise  # a different module is missing: that is a real error
+
+
+# The version check
+
+
+def git(repo, *args):
+    """Run a git command in the repo. Returns its output, or None if it failed."""
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")  # never stop to ask for a password
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(repo), *args],
+            capture_output=True, text=True, timeout=20, env=env,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout
+
+
+def check_version(repo):
+    """Compare this copy with the latest on GitHub.
+
+    Returns "current", "behind", or "unknown" (GitHub could not be reached).
+    It only reads. ls-remote asks GitHub for its latest commit and saves nothing.
+    """
+    remote = git(repo, "ls-remote", "origin", "HEAD")
+    if not remote:
+        return "unknown"
+    latest = remote.split()[0]
+    # This copy is current if it holds GitHub's latest commit.
+    # A local copy with commits not yet on GitHub is current too.
+    if git(repo, "merge-base", "--is-ancestor", latest, "HEAD") is None:
+        return "behind"
+    return "current"
+
+
+def version(repo):
+    """Return this copy's version: its last commit's date and short ID."""
+    line = git(repo, "log", "-1", "--format=%cd %h", "--date=format:%Y.%m.%d")
+    if not line:
+        return "unknown"
+    date, commit = line.split()
+    return f"{date} ({commit})"
+
+
+# Grading
+
+
+def criteria(check_file):
+    """Return the check file's criterion functions, in the order they are written."""
+    return [value for value in vars(check_file).values() if hasattr(value, "criterion")]
+
+
+def run_criterion(check, aws):
+    """Run one criterion's check. Any error makes it FAIL, with a note for the report."""
+    try:
+        return Result(check.criterion, bool(check(aws)))
+    except Problem as problem:
+        return Result(check.criterion, False, str(problem))
+    except AwsError:
+        return Result(check.criterion, False, messages.AWS_ERROR)
+    except Exception as error:  # a bug in cg must not hide the other criteria
+        return Result(check.criterion, False, messages.CG_ERROR.format(error=repr(error)))
+
+
+def score(results):
+    """Return 10 x met / graded, rounded half up to one decimal place."""
+    met = sum(result.passed for result in results)
+    tenths = Fraction(100 * met, len(results))  # the score in tenths of a point
+    return int(tenths + Fraction(1, 2)) / 10
+
+
+def score_bar(points):
+    """Draw the score as a bar of 10 cells, one cell per point."""
+    eighths = round(points * 8)
+    full, part = divmod(eighths, 8)
+    bar = "█" * full + PARTIAL_BLOCKS[part]
+    return "[" + bar.ljust(10) + "]"
+
+
+# The screen and the report
+
+
+def use_color():
+    """Color only a real terminal, and never when NO_COLOR is set."""
+    return sys.stdout.isatty() and "NO_COLOR" not in os.environ
+
+
+def result_line(result, color):
+    """One criterion's line. The word PASS or FAIL carries the meaning without color."""
+    word = messages.PASS if result.passed else messages.FAIL
+    if color:
+        word = (GREEN if result.passed else RED) + word + RESET
+    return f"  {word}  {result.text}"
+
+
+def screen(run, results, color=False):
+    """The lines cg prints, without the Saved line."""
+    points = score(results)
+    met = sum(result.passed for result in results)
+    lines = [
+        " " + messages.TITLE.format(version=run["version"], lab=run["lab"], tickets=run["tickets"]),
+        " " + messages.ACCOUNT_LINE.format(account=run["account"], time=run["time"]),
+        " " + RULE,
+    ]
+    lines += [result_line(result, color) for result in results]
+    lines += [
+        " " + RULE,
+        "  " + messages.SCORE.format(score=f"{points:.1f}", bar=score_bar(points), met=met, graded=len(results)),
+    ]
+    return "\n".join(lines)
+
+
+def report(run, results, calls):
+    """The report: the screen's text, the notes, then every AWS call."""
+    lines = [
+        screen(run, results),
+        "",
+        messages.CALLER_LINE.format(arn=run["arn"]),
+        messages.POINTER,
+        messages.RUN_OFTEN,
+        messages.RUN_AGAIN,
+        "  " + messages.PULL_COMMAND,
+        f"  cg {run['lab']}",
+    ]
+
+    notes = [result for result in results if result.note]
+    if notes:
+        lines += ["", messages.NOTES_HEADING, ""]
+        for result in notes:
+            lines += [result_line(result, color=False), "        " + result.note]
+
+    lines += ["", messages.CALLS_HEADING, messages.CALLS_INTRO]
+    for number, call in enumerate(calls, start=1):
+        lines += ["", f"[{number}] {call.cli}"]
+        if call.error:
+            lines += [messages.CALL_ERROR, call.error]
+        else:
+            lines.append(json.dumps(call.output, indent=4, default=iso_time))
+    return "\n".join(lines) + "\n"
+
+
+def iso_time(value):
+    """Print a date and time as the AWS CLI does: 2026-12-09T15:42:00+00:00"""
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return str(value)
+
+
+def save_report(path, text):
+    """Write the report, replacing the last run's."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

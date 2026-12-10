@@ -1,0 +1,285 @@
+"""AWS access for cloudgrader.
+
+Every AWS call goes through Aws.call. It makes the call with boto3, writes
+down the AWS CLI command that does the same thing, and keeps what AWS
+returned, for the report. It refuses any call that could change the account.
+
+The lookups the check files share (find a resource by its tag, read a
+security group's rules, search CloudTrail) are methods on Aws too.
+"""
+
+import json
+import shlex
+from dataclasses import dataclass
+
+import boto3
+from botocore import xform_name
+from botocore.exceptions import BotoCoreError, ClientError
+
+import messages
+
+# Every lab builds in this Region.
+DEFAULT_REGION = "us-east-1"
+
+# Operations whose names start with these words only read.
+READ_ONLY_PREFIXES = ("Describe", "List", "Get", "Lookup")
+
+# The few services whose AWS CLI name differs from their boto3 name.
+CLI_SERVICE_NAMES = {"s3": "s3api"}
+
+# EC2 instance states that count as "still there". A terminated EC2
+# instance, such as one from a retry, is left out.
+LIVE_STATES = ["pending", "running", "stopping", "stopped"]
+
+
+class AwsError(Exception):
+    """An AWS call failed. The error is kept with the call, for the report."""
+
+
+class Problem(Exception):
+    """What cg found that fails a criterion, in plain words."""
+
+
+class CannotPrint(Exception):
+    """The CLI line builder cannot print this parameter. Write the line by hand."""
+
+
+@dataclass
+class Call:
+    """One AWS call, as the report shows it."""
+
+    cli: str
+    output: dict = None
+    error: str = None
+
+
+def criterion(text):
+    """Mark a check function as one acceptance criterion.
+
+    text is the criterion exactly as the ticket words it. The function takes
+    an Aws object and returns True for PASS or False for FAIL.
+    """
+
+    def mark(function):
+        function.criterion = text
+        return function
+
+    return mark
+
+
+class Aws:
+    """Read-only AWS calls, with a record of each one."""
+
+    def __init__(self, session=None, region=DEFAULT_REGION):
+        self.session = session or boto3.Session()
+        self.region = region
+        self.calls = []  # every Call, in order, for the report
+        self._clients = {}
+        self._done = {}  # each call's Call, so a repeat is not sent again
+
+    def client(self, service):
+        """Return the boto3 client for a service, made once."""
+        if service not in self._clients:
+            self._clients[service] = self.session.client(service, region_name=self.region)
+        return self._clients[service]
+
+    def call(self, service, operation, cli=None, **params):
+        """Make one read-only call and return what AWS sent back.
+
+        service and operation are the API names, such as "ec2" and
+        "DescribeSecurityGroups". params are the operation's parameters.
+        cli is a hand-written CLI line, only for a call the builder cannot print.
+        Raises AwsError if the call fails.
+        """
+        if not operation.startswith(READ_ONLY_PREFIXES):
+            raise ValueError(f"{operation} could change the account. cg only reads.")
+
+        # The same call twice gives the same answer, so send it once.
+        key = (service, operation, json.dumps(params, sort_keys=True, default=str))
+        if key not in self._done:
+            record = Call(cli or cli_line(service, operation, params, self.region_flag()))
+            self.calls.append(record)
+            self._done[key] = record
+            try:
+                record.output = self._send(service, operation, params)
+            except (ClientError, BotoCoreError) as error:
+                record.error = str(error)
+
+        record = self._done[key]
+        if record.error:
+            raise AwsError(record.error)
+        return record.output
+
+    def _send(self, service, operation, params):
+        """Send the call, reading every page as the AWS CLI does."""
+        client = self.client(service)
+        method = xform_name(operation)  # DescribeSecurityGroups -> describe_security_groups
+        if client.can_paginate(method):
+            response = client.get_paginator(method).paginate(**params).build_full_result()
+        else:
+            response = getattr(client, method)(**params)
+        # The AWS CLI leaves this part out of its output, so the report does too.
+        response.pop("ResponseMetadata", None)
+        return response
+
+    def region_flag(self):
+        """Return the Region for a CLI line, or None when the shell already uses it."""
+        if self.session.region_name == self.region:
+            return None
+        return self.region
+
+    # Lookups the check files share
+
+    def security_group(self, tag):
+        """Return the one security group with this tag."""
+        response = self.call("ec2", "DescribeSecurityGroups", Filters=[tag_filter(tag)])
+        return only_one(response["SecurityGroups"], tag, messages.SECURITY_GROUP, messages.SECURITY_GROUPS)
+
+    def instance(self, tag):
+        """Return the one EC2 instance with this tag that is not terminated."""
+        state_filter = {"Name": "instance-state-name", "Values": LIVE_STATES}
+        response = self.call("ec2", "DescribeInstances", Filters=[tag_filter(tag), state_filter])
+        found = [instance for reservation in response["Reservations"] for instance in reservation["Instances"]]
+        return only_one(found, tag, messages.EC2_INSTANCE, messages.EC2_INSTANCES)
+
+    def instance_connect_prefix_list(self):
+        """Return the ID of this Region's EC2 Instance Connect prefix list (IPv4)."""
+        name = f"com.amazonaws.{self.region}.ec2-instance-connect"
+        name_filter = {"Name": "prefix-list-name", "Values": [name]}
+        response = self.call("ec2", "DescribeManagedPrefixLists", Filters=[name_filter])
+        if not response["PrefixLists"]:
+            raise Problem(messages.NO_PREFIX_LIST.format(name=name))
+        return response["PrefixLists"][0]["PrefixListId"]
+
+    def allows(self, group, port, cidr):
+        """True if an inbound rule lets this address range reach this TCP port."""
+        for rule in rules_for_port(group, port):
+            if ("cidr", cidr) in sources(rule):
+                return True
+        return False
+
+    def only_from(self, group, port, prefix_list):
+        """True if this TCP port is open only to this prefix list.
+
+        At least one rule must cover the port. Every rule that covers it
+        must have the prefix list as its only source.
+        """
+        rules = rules_for_port(group, port)
+        if not rules:
+            return False
+        return all(sources(rule) == [("prefix-list", prefix_list)] for rule in rules)
+
+    def event_found(self, event_name, resource_id):
+        """True if CloudTrail Event history holds this event for this resource.
+
+        Looks up every event that names the resource's ID, as the Lab 3
+        guide's CloudTrail check does, then looks for the event's name.
+        A new event can take a few minutes to appear, so a missing event
+        raises a Problem that says to run cg again later.
+        """
+        lookup = {"AttributeKey": "ResourceName", "AttributeValue": resource_id}
+        response = self.call("cloudtrail", "LookupEvents", LookupAttributes=[lookup])
+        if any(event["EventName"] == event_name for event in response["Events"]):
+            return True
+        raise Problem(messages.NO_EVENT_YET.format(event=event_name, resource=resource_id))
+
+
+# Helpers for the lookups above
+
+
+def tag_filter(tag):
+    """Turn ("lab", "03") into the filter that finds resources with that tag."""
+    key, value = tag
+    return {"Name": f"tag:{key}", "Values": [value]}
+
+
+def only_one(found, tag, kind, kinds):
+    """Return the one resource found, or raise a Problem that says what is wrong."""
+    key, value = tag
+    if not found:
+        raise Problem(messages.NONE_FOUND.format(kind=kind, key=key, value=value))
+    if len(found) > 1:
+        raise Problem(messages.MORE_THAN_ONE.format(count=len(found), kinds=kinds, key=key, value=value))
+    return found[0]
+
+
+def rules_for_port(group, port):
+    """Return a security group's inbound rules that cover this TCP port."""
+    return [rule for rule in group["IpPermissions"] if covers_port(rule, port)]
+
+
+def covers_port(rule, port):
+    """True if one inbound rule covers this TCP port."""
+    if rule["IpProtocol"] == "-1":  # "-1" means all traffic, every port
+        return True
+    if rule["IpProtocol"] not in ("tcp", "6"):  # 6 is TCP's protocol number
+        return False
+    return rule["FromPort"] <= port <= rule["ToPort"]
+
+
+def sources(rule):
+    """List every source an inbound rule allows, as (kind, value) pairs."""
+    found = []
+    found += [("cidr", source["CidrIp"]) for source in rule.get("IpRanges", [])]
+    found += [("cidr", source["CidrIpv6"]) for source in rule.get("Ipv6Ranges", [])]
+    found += [("prefix-list", source["PrefixListId"]) for source in rule.get("PrefixListIds", [])]
+    found += [("security-group", source["GroupId"]) for source in rule.get("UserIdGroupPairs", [])]
+    return found
+
+
+# The CLI line builder
+
+
+def cli_line(service, operation, params, region=None):
+    """Build the AWS CLI command that makes the same call.
+
+    DescribeSecurityGroups with a tag filter prints as
+    aws ec2 describe-security-groups --filters Name=tag:lab,Values=03
+    """
+    words = ["aws", CLI_SERVICE_NAMES.get(service, service), xform_name(operation, "-")]
+    for name, value in params.items():
+        option = xform_name(name, "-")  # LookupAttributes -> lookup-attributes
+        if isinstance(value, bool):
+            words.append(f"--{option}" if value else f"--no-{option}")
+        else:
+            words.append(f"--{option}")
+            words.extend(cli_values(value))
+    if region:
+        words += ["--region", region]
+    return " ".join(words)
+
+
+def cli_values(value):
+    """Turn one parameter's value into the words that follow its option."""
+    if isinstance(value, bool):  # only a top-level True or False prints as a flag
+        raise CannotPrint(f"cannot print {value!r}")
+    if isinstance(value, (str, int)):
+        return [shlex.quote(str(value))]
+    if isinstance(value, dict):
+        return [shlex.quote(shorthand(value))]
+    if isinstance(value, list):
+        words = []
+        for item in value:
+            words.extend(cli_values(item))
+        return words
+    raise CannotPrint(f"cannot print {value!r}")
+
+
+def shorthand(structure):
+    """Print a flat structure in the CLI's shorthand: Name=tag:lab,Values=03"""
+    pairs = []
+    for key, value in structure.items():
+        if isinstance(value, list):
+            items = [plain(item) for item in value]
+            pairs.append(f"{key}={','.join(items)}")
+        else:
+            pairs.append(f"{key}={plain(value)}")
+    return ",".join(pairs)
+
+
+def plain(value):
+    """Return a shorthand value as text, if shorthand can hold it as is."""
+    text = str(value)
+    if isinstance(value, bool) or not isinstance(value, (str, int)) or any(mark in text for mark in ",=[]{} "):
+        raise CannotPrint(f"cannot print {value!r} in shorthand")
+    return text

@@ -1,2 +1,3 @@
 # cloudtools
-Tools for cloud classes and otherwise.
+
+Read-only tools for AWS CloudShell.

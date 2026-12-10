@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Local and private files, never published
+private/
+lab-reports/
+.env
+.aws/
+.claude/settings.local.json
+CLAUDE.local.md
+cloudtools.code-workspace
+
+# Instructions and settings, kept in a private repo
+CLAUDE.md
+.claude/
