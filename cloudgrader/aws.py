@@ -13,6 +13,7 @@ import http.client
 import json
 import shlex
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 
 import boto3
 from botocore import xform_name
@@ -199,6 +200,23 @@ class Aws:
         # AWS sends the policy as one string of JSON.
         return as_list(json.loads(response["Policy"])["Statement"])
 
+    def customer_policy(self, name):
+        """Return the list of statements in the customer managed policy with this name."""
+        # A policy's ARN holds the account ID and the policy's name.
+        account = self.call("sts", "GetCallerIdentity")["Account"]
+        arn = f"arn:aws:iam::{account}:policy/{name}"
+        try:
+            policy = self.call("iam", "GetPolicy", PolicyArn=arn)["Policy"]
+        except AwsError as error:
+            # AWS answers with this error when there is no such policy.
+            if "NoSuchEntity" in str(error):
+                raise Problem(messages.NO_POLICY.format(name=name)) from error
+            raise
+        # A policy can have several versions. The default version is the one in effect.
+        version = policy["DefaultVersionId"]
+        response = self.call("iam", "GetPolicyVersion", PolicyArn=arn, VersionId=version)
+        return as_list(response["PolicyVersion"]["Document"]["Statement"])
+
     def website_host(self, bucket):
         """Return the host name of an S3 bucket's website endpoint."""
         return f"{bucket}.s3-website-{self.region}.amazonaws.com"
@@ -341,15 +359,47 @@ def as_list(value):
     return value if isinstance(value, list) else [value]
 
 
-def public_read(statement, resource):
-    """True if a policy statement lets anyone read this resource, and does nothing else."""
+def only_reads(statement, resource):
+    """True if a policy statement allows reading this resource, and does nothing else."""
     return (
         statement["Effect"] == "Allow"
-        and statement.get("Principal") in ("*", {"AWS": "*"})  # two ways to write "anyone"
         and as_list(statement.get("Action")) == ["s3:GetObject"]
         and as_list(statement.get("Resource")) == [resource]
         and "Condition" not in statement
     )
+
+
+def for_anyone(statement):
+    """True if a bucket policy statement applies to everyone."""
+    return statement.get("Principal") in ("*", {"AWS": "*"})  # two ways to write "anyone"
+
+
+def public_read(statement, resource):
+    """True if a bucket policy statement lets anyone read this resource, and does nothing else."""
+    return for_anyone(statement) and only_reads(statement, resource)
+
+
+def allow_statements(statements):
+    """Return the statements that allow something."""
+    return [statement for statement in statements if statement["Effect"] == "Allow"]
+
+
+def denied_to_anyone(statements, action, resource):
+    """True if a bucket policy statement denies everyone this action on this resource."""
+    for statement in statements:
+        if statement["Effect"] != "Deny" or not for_anyone(statement) or "Condition" in statement:
+            continue
+        # A policy may use * as a wildcard, as in s3:Delete*. The case of an action does not matter.
+        actions = [name.lower() for name in as_list(statement.get("Action", []))]
+        resources = as_list(statement.get("Resource", []))
+        if matches(action.lower(), actions) and matches(resource, resources):
+            return True
+    return False
+
+
+def matches(value, patterns):
+    """True if any of these patterns, which may hold the wildcard *, covers this value."""
+    return any(fnmatchcase(value, pattern) for pattern in patterns)
 
 
 # The CLI line builder

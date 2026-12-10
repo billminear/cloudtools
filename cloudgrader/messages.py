@@ -57,6 +57,10 @@ OTHER_VOLUME = "The EBS snapshot {snapshot} was taken of a different EBS volume,
 NO_FILE = "The S3 bucket {bucket} holds no file named {file}."
 NO_BUCKET_POLICY = "The S3 bucket {bucket} has no bucket policy."
 NOT_ONLY_PUBLIC_READ = "The bucket policy on the S3 bucket {bucket} should hold one thing: an Allow of s3:GetObject for anyone on {resource}. The policy is shown under the calls cg made."
+NO_POLICY = "The account has no customer managed policy named {name}."
+NOT_ONLY_READ = "The policy {name} should allow one thing: s3:GetObject on {resource}. The policy is shown under the calls cg made. To change it, delete it and create it again."
+NOT_ONLY_PUBLIC_FILE = "The bucket policy on the S3 bucket {bucket} should let anyone read one file, {resource}. It should allow nothing else. The policy is shown under the calls cg made."
+NO_DELETE_DENY = "The bucket policy on the S3 bucket {bucket} does not deny s3:DeleteObject to everyone on {resource}. The policy is shown under the calls cg made."
 
 # Names for the kinds of resources, as the notes above use them
 SECURITY_GROUP = "security group"
