@@ -201,6 +201,61 @@ class PublicAddressTest(unittest.TestCase):
         self.assertEqual(str(caught.exception), messages.NO_PUBLIC_ADDRESS.format(instance="i-example"))
 
 
+class BucketTest(unittest.TestCase):
+    def setUp(self):
+        self.stubbed = StubbedAws()
+
+    def tearDown(self):
+        self.stubbed.check_all_used()
+
+    def answer_buckets(self, *names):
+        self.stubbed.answer("s3", "list_buckets", {"Buckets": [{"Name": name} for name in names]})
+
+    def answer_tags(self, bucket, tag):
+        key, value = tag
+        tags = {"TagSet": [{"Key": key, "Value": value}]}
+        self.stubbed.answer("s3", "get_bucket_tagging", tags, {"Bucket": bucket})
+
+    def test_the_tagged_bucket_is_found_among_others(self):
+        self.answer_buckets("example-one", "example-two", "example-three")
+        self.answer_tags("example-one", ("color", "red"))
+        self.answer_tags("example-two", TAG)
+        self.stubbed.refuse("s3", "get_bucket_tagging", code="NoSuchTagSet")
+        self.assertEqual(self.stubbed.aws.bucket(TAG), "example-two")
+
+    def test_no_tagged_bucket(self):
+        self.answer_buckets()
+        with self.assertRaises(aws.Problem):
+            self.stubbed.aws.bucket(TAG)
+
+    def test_two_tagged_buckets(self):
+        self.answer_buckets("example-one", "example-two")
+        self.answer_tags("example-one", TAG)
+        self.answer_tags("example-two", TAG)
+        with self.assertRaises(aws.Problem):
+            self.stubbed.aws.bucket(TAG)
+
+    def test_tags_that_cannot_be_read_are_an_error(self):
+        self.answer_buckets("example-one")
+        self.stubbed.refuse("s3", "get_bucket_tagging", code="AccessDenied")
+        with self.assertRaises(aws.AwsError):
+            self.stubbed.aws.bucket(TAG)
+
+    def test_a_policy_that_cannot_be_read_is_an_error(self):
+        self.stubbed.refuse("s3", "get_bucket_policy", code="AccessDenied")
+        with self.assertRaises(aws.AwsError):
+            self.stubbed.aws.bucket_policy("example-bucket")
+
+    def test_a_policy_with_one_statement_outside_a_list(self):
+        policy = {"Policy": '{"Statement": {"Effect": "Allow"}}'}
+        self.stubbed.answer("s3", "get_bucket_policy", policy, {"Bucket": "example-bucket"})
+        self.assertEqual(self.stubbed.aws.bucket_policy("example-bucket"), [{"Effect": "Allow"}])
+
+    def test_the_command_for_a_list_of_files(self):
+        line = aws.cli_line("s3", "ListObjectsV2", {"Bucket": "example-bucket", "Prefix": "page.html"})
+        self.assertEqual(line, "aws s3api list-objects-v2 --bucket example-bucket --prefix page.html")
+
+
 class OnlyOneTest(unittest.TestCase):
     def test_one_found(self):
         self.assertEqual(aws.only_one(["it"], TAG, "thing", "things"), "it")

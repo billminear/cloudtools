@@ -54,6 +54,9 @@ PAGE_TEXT_MISSING = "The page at {url} loaded, but it does not show the text: {t
 NOT_ATTACHED = "The EBS volume {volume} is not attached to the EC2 instance {instance}."
 NOT_COMPLETED = "The EBS snapshot {snapshot} reads {state}. It should read completed."
 OTHER_VOLUME = "The EBS snapshot {snapshot} was taken of a different EBS volume, {found}. It should be of {wanted}."
+NO_FILE = "The S3 bucket {bucket} holds no file named {file}."
+NO_BUCKET_POLICY = "The S3 bucket {bucket} has no bucket policy."
+NOT_ONLY_PUBLIC_READ = "The bucket policy on the S3 bucket {bucket} should hold one thing: an Allow of s3:GetObject for anyone on {resource}. The policy is shown under the calls cg made."
 
 # Names for the kinds of resources, as the notes above use them
 SECURITY_GROUP = "security group"
@@ -64,3 +67,5 @@ EBS_VOLUME = "EBS volume"
 EBS_VOLUMES = "EBS volumes"
 EBS_SNAPSHOT = "EBS snapshot"
 EBS_SNAPSHOTS = "EBS snapshots"
+S3_BUCKET = "S3 bucket"
+S3_BUCKETS = "S3 buckets"
