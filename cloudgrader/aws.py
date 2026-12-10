@@ -160,6 +160,17 @@ class Aws:
         response = self.call("ec2", "DescribeSnapshots", OwnerIds=["self"], Filters=[tag_filter(tag)])
         return only_one(response["Snapshots"], tag, messages.EBS_SNAPSHOT, messages.EBS_SNAPSHOTS)
 
+    def volumes_from(self, snapshot_id):
+        """Return every EBS volume made from this EBS snapshot."""
+        snapshot_filter = {"Name": "snapshot-id", "Values": [snapshot_id]}
+        return self.call("ec2", "DescribeVolumes", Filters=[snapshot_filter])["Volumes"]
+
+    def image(self, tag):
+        """Return the one AMI with this tag."""
+        # Without Owners, AWS also looks through every public AMI.
+        response = self.call("ec2", "DescribeImages", Owners=["self"], Filters=[tag_filter(tag)])
+        return only_one(response["Images"], tag, messages.AMI, messages.AMIS)
+
     def bucket(self, tag):
         """Return the name of the one S3 bucket with this tag."""
         # AWS cannot filter the list of buckets by tag, so read each one's tags.
@@ -187,6 +198,20 @@ class Aws:
         if any(item["Key"] == name for item in response.get("Contents", [])):
             return True
         raise Problem(messages.NO_FILE.format(bucket=bucket, file=name))
+
+    def file_versions(self, bucket, name):
+        """Return a file's versions and its delete markers, as two lists."""
+        # Prefix also finds longer names, such as index.html.txt.
+        response = self.call("s3", "ListObjectVersions", Bucket=bucket, Prefix=name)
+        versions = [item for item in response.get("Versions", []) if item["Key"] == name]
+        delete_markers = [item for item in response.get("DeleteMarkers", []) if item["Key"] == name]
+        return versions, delete_markers
+
+    def versioning_is_on(self, bucket):
+        """True if an S3 bucket keeps the old versions of its files."""
+        # The answer has no Status when versioning was never turned on.
+        response = self.call("s3", "GetBucketVersioning", Bucket=bucket)
+        return response.get("Status") == "Enabled"
 
     def bucket_policy(self, bucket):
         """Return the list of statements in an S3 bucket's policy."""
