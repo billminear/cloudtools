@@ -5,8 +5,8 @@ down the AWS CLI command that does the same thing, and keeps what AWS
 returned, for the report. It refuses any call that could change the account.
 
 The lookups the check files share (find a resource by its tag, read a
-security group's rules, search CloudTrail, load a web page) are methods on
-Aws too.
+security group's rules, read a bucket policy, search CloudTrail, load a web
+page) are methods on Aws too.
 """
 
 import http.client
@@ -159,6 +159,50 @@ class Aws:
         response = self.call("ec2", "DescribeSnapshots", OwnerIds=["self"], Filters=[tag_filter(tag)])
         return only_one(response["Snapshots"], tag, messages.EBS_SNAPSHOT, messages.EBS_SNAPSHOTS)
 
+    def bucket(self, tag):
+        """Return the name of the one S3 bucket with this tag."""
+        # AWS cannot filter the list of buckets by tag, so read each one's tags.
+        key, value = tag
+        wanted = {"Key": key, "Value": value}
+        response = self.call("s3", "ListBuckets")
+        names = [bucket["Name"] for bucket in response["Buckets"]]
+        found = [name for name in names if wanted in self.bucket_tags(name)]
+        return only_one(found, tag, messages.S3_BUCKET, messages.S3_BUCKETS)
+
+    def bucket_tags(self, bucket):
+        """Return an S3 bucket's tags, as a list of Key and Value pairs."""
+        try:
+            return self.call("s3", "GetBucketTagging", Bucket=bucket)["TagSet"]
+        except AwsError as error:
+            # AWS answers with this error when a bucket has no tags.
+            if "NoSuchTagSet" in str(error):
+                return []
+            raise
+
+    def holds_file(self, bucket, name):
+        """True if an S3 bucket holds a file with exactly this name."""
+        # Prefix also finds longer names, such as index.html.txt.
+        response = self.call("s3", "ListObjectsV2", Bucket=bucket, Prefix=name)
+        if any(item["Key"] == name for item in response.get("Contents", [])):
+            return True
+        raise Problem(messages.NO_FILE.format(bucket=bucket, file=name))
+
+    def bucket_policy(self, bucket):
+        """Return the list of statements in an S3 bucket's policy."""
+        try:
+            response = self.call("s3", "GetBucketPolicy", Bucket=bucket)
+        except AwsError as error:
+            # AWS answers with this error when a bucket has no policy.
+            if "NoSuchBucketPolicy" in str(error):
+                raise Problem(messages.NO_BUCKET_POLICY.format(bucket=bucket)) from error
+            raise
+        # AWS sends the policy as one string of JSON.
+        return as_list(json.loads(response["Policy"])["Statement"])
+
+    def website_host(self, bucket):
+        """Return the host name of an S3 bucket's website endpoint."""
+        return f"{bucket}.s3-website-{self.region}.amazonaws.com"
+
     def instance_connect_prefix_list(self):
         """Return the ID of this Region's EC2 Instance Connect prefix list (IPv4)."""
         name = f"com.amazonaws.{self.region}.ec2-instance-connect"
@@ -290,6 +334,22 @@ def sources(rule):
     found += [("prefix-list", source["PrefixListId"]) for source in rule.get("PrefixListIds", [])]
     found += [("security-group", source["GroupId"]) for source in rule.get("UserIdGroupPairs", [])]
     return found
+
+
+def as_list(value):
+    """Put a value in a list. A policy may hold one value where it could hold a list."""
+    return value if isinstance(value, list) else [value]
+
+
+def public_read(statement, resource):
+    """True if a policy statement lets anyone read this resource, and does nothing else."""
+    return (
+        statement["Effect"] == "Allow"
+        and statement.get("Principal") in ("*", {"AWS": "*"})  # two ways to write "anyone"
+        and as_list(statement.get("Action")) == ["s3:GetObject"]
+        and as_list(statement.get("Resource")) == [resource]
+        and "Condition" not in statement
+    )
 
 
 # The CLI line builder
