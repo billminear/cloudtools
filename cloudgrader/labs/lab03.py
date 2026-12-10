@@ -30,9 +30,3 @@ def ssh_only_from_instance_connect(aws):
     group = aws.security_group(tag=TAG)
     prefix_list = aws.instance_connect_prefix_list()
     return aws.only_from(group, port=22, prefix_list=prefix_list)
-
-
-@criterion("The web server is left stopped until the portal is ready.")
-def left_stopped(aws):
-    instance = aws.instance(tag=TAG)
-    return instance["State"]["Name"] in ("stopping", "stopped")

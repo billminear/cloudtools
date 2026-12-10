@@ -86,18 +86,18 @@ class Lab03Test(unittest.TestCase):
     # connected_through_instance_connect
 
     def test_connected_passes(self):
-        self.answer_instances("stopped")
+        self.answer_instances("running")
         self.answer_events("SendSSHPublicKey", "RunInstances")
         self.assertTrue(lab03.connected_through_instance_connect(self.stubbed.aws))
 
     def test_connected_fails_with_only_another_event(self):
-        self.answer_instances("stopped")
+        self.answer_instances("running")
         self.answer_events("RunInstances")
         with self.assertRaises(aws.Problem):
             lab03.connected_through_instance_connect(self.stubbed.aws)
 
     def test_connected_fails_without_any_event(self):
-        self.answer_instances("stopped")
+        self.answer_instances("running")
         self.answer_events()
         with self.assertRaises(aws.Problem):
             lab03.connected_through_instance_connect(self.stubbed.aws)
@@ -129,25 +129,6 @@ class Lab03Test(unittest.TestCase):
         self.answer_groups([rule(22, prefix_lists=["pl-other"])])
         self.answer_prefix_list()
         self.assertFalse(lab03.ssh_only_from_instance_connect(self.stubbed.aws))
-
-    # left_stopped
-
-    def test_stopped_passes(self):
-        self.answer_instances("stopped")
-        self.assertTrue(lab03.left_stopped(self.stubbed.aws))
-
-    def test_stopping_passes(self):
-        self.answer_instances("stopping")
-        self.assertTrue(lab03.left_stopped(self.stubbed.aws))
-
-    def test_running_fails(self):
-        self.answer_instances("running")
-        self.assertFalse(lab03.left_stopped(self.stubbed.aws))
-
-    def test_stopped_fails_without_a_tagged_instance(self):
-        self.answer_instances()
-        with self.assertRaises(aws.Problem):
-            lab03.left_stopped(self.stubbed.aws)
 
 
 if __name__ == "__main__":
