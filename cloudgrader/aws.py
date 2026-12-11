@@ -13,6 +13,7 @@ import http.client
 import json
 import shlex
 from dataclasses import dataclass
+from datetime import timezone
 from fnmatch import fnmatchcase
 
 import boto3
@@ -276,16 +277,44 @@ class Aws:
     def event_found(self, event_name, resource_id):
         """True if CloudTrail Event history holds this event for this resource.
 
-        Looks up every event that names the resource's ID, as the Lab 3
-        guide's CloudTrail check does, then looks for the event's name.
         A new event can take a few minutes to appear, so a missing event
         raises a Problem that says to run cg again later.
         """
-        lookup = {"AttributeKey": "ResourceName", "AttributeValue": resource_id}
-        response = self.call("cloudtrail", "LookupEvents", LookupAttributes=[lookup])
-        if any(event["EventName"] == event_name for event in response["Events"]):
+        if any(event["EventName"] == event_name for event in self.events(resource_id)):
             return True
         raise Problem(messages.NO_EVENT_YET.format(event=event_name, resource=resource_id))
+
+    def events(self, resource_id):
+        """Return every event in CloudTrail Event history that names this resource's ID."""
+        lookup = {"AttributeKey": "ResourceName", "AttributeValue": resource_id}
+        return self.call("cloudtrail", "LookupEvents", LookupAttributes=[lookup])["Events"]
+
+    def event_times(self, event_name, resource_id, port=None):
+        """Return when each event with this name happened, oldest first.
+
+        With a port, only the events that changed a security group rule for
+        that port count.
+        """
+        found = [event for event in self.events(resource_id) if event["EventName"] == event_name]
+        if port is not None:
+            found = [event for event in found if changes_port(event, port)]
+        return sorted(event["EventTime"] for event in found)
+
+    def first_event(self, event_name, resource_id, after=None, port=None):
+        """Return when this event first happened, or first happened after another time.
+
+        Raises a Problem, as event_found does, if there is no such event.
+        """
+        for time in self.event_times(event_name, resource_id, port):
+            if after is None or time > after:
+                return time
+        event = event_name
+        if port is not None:
+            event = messages.EVENT_FOR_PORT.format(event=event_name, port=port)
+        if after is None:
+            raise Problem(messages.NO_EVENT_YET.format(event=event, resource=resource_id))
+        after = after.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        raise Problem(messages.NO_EVENT_AFTER.format(event=event, resource=resource_id, time=after))
 
     def public_address(self, instance):
         """Return an EC2 instance's public IPv4 address."""
@@ -367,6 +396,39 @@ def covers_port(rule, port):
     if rule["IpProtocol"] not in ("tcp", "6"):  # 6 is TCP's protocol number
         return False
     return rule["FromPort"] <= port <= rule["ToPort"]
+
+
+def inbound_rules(group):
+    """Return a security group's inbound rules as a set, with one entry for each source.
+
+    An entry is (protocol, first port, last port, source). A rule for all
+    traffic has no ports, so they read None.
+    """
+    return {
+        (rule["IpProtocol"], rule.get("FromPort"), rule.get("ToPort"), source)
+        for rule in group["IpPermissions"]
+        for source in sources(rule)
+    }
+
+
+def changes_port(event, port):
+    """True if a CloudTrail event's record shows a security group rule for this port."""
+    return shows_port(json.loads(event["CloudTrailEvent"]), port)
+
+
+def shows_port(record, port):
+    """Look through every part of a CloudTrail record for a range of ports that covers this one.
+
+    The ports can be in the request or in the response, so this looks everywhere.
+    """
+    if isinstance(record, list):
+        return any(shows_port(part, port) for part in record)
+    if not isinstance(record, dict):
+        return False
+    first, last = record.get("fromPort"), record.get("toPort")
+    if first is not None and last is not None and first <= port <= last:
+        return True
+    return any(shows_port(part, port) for part in record.values())
 
 
 def sources(rule):
