@@ -5,8 +5,8 @@ down the AWS CLI command that does the same thing, and keeps what AWS
 returned, for the report. It refuses any call that could change the account.
 
 The lookups the check files share (find a resource by its tag, read a
-security group's rules, read a bucket policy, search CloudTrail, load a web
-page) are methods on Aws too.
+security group's rules, find a subnet's route table, read a bucket policy,
+search CloudTrail, load a web page) are methods on Aws too.
 """
 
 import http.client
@@ -142,6 +142,45 @@ class Aws:
         """Return the one security group with this tag."""
         response = self.call("ec2", "DescribeSecurityGroups", Filters=[tag_filter(tag)])
         return only_one(response["SecurityGroups"], tag, messages.SECURITY_GROUP, messages.SECURITY_GROUPS)
+
+    def vpc(self, tag):
+        """Return the one VPC with this tag."""
+        response = self.call("ec2", "DescribeVpcs", Filters=[tag_filter(tag)])
+        return only_one(response["Vpcs"], tag, messages.VPC, messages.VPCS)
+
+    def subnets(self, vpc):
+        """Return every subnet in a VPC."""
+        return self.call("ec2", "DescribeSubnets", Filters=[vpc_filter(vpc)])["Subnets"]
+
+    def subnet_in(self, vpc, tag, name):
+        """Return the one subnet in a VPC with this tag and this name."""
+        # A subnet's name is its Name tag.
+        filters = [vpc_filter(vpc), tag_filter(tag), tag_filter(("Name", name))]
+        response = self.call("ec2", "DescribeSubnets", Filters=filters)
+        return only_one_in(vpc, response["Subnets"], tag, name, messages.SUBNET, messages.SUBNETS)
+
+    def security_group_in(self, vpc, tag, name):
+        """Return the one security group in a VPC with this tag and this name."""
+        filters = [vpc_filter(vpc), tag_filter(tag), {"Name": "group-name", "Values": [name]}]
+        response = self.call("ec2", "DescribeSecurityGroups", Filters=filters)
+        found = response["SecurityGroups"]
+        return only_one_in(vpc, found, tag, name, messages.SECURITY_GROUP, messages.SECURITY_GROUPS)
+
+    def own_route_table(self, subnet):
+        """Return the route table a subnet is associated with, or None if there is none."""
+        own_filter = {"Name": "association.subnet-id", "Values": [subnet["SubnetId"]]}
+        found = self.call("ec2", "DescribeRouteTables", Filters=[own_filter])["RouteTables"]
+        return found[0] if found else None
+
+    def route_table(self, subnet):
+        """Return the route table a subnet uses."""
+        own = self.own_route_table(subnet)
+        if own:
+            return own
+        # A subnet with no route table of its own uses its VPC's main route table.
+        main_filter = {"Name": "association.main", "Values": ["true"]}
+        response = self.call("ec2", "DescribeRouteTables", Filters=[vpc_filter(subnet), main_filter])
+        return response["RouteTables"][0]
 
     def instance(self, tag):
         """Return the one EC2 instance with this tag that is not terminated."""
@@ -374,6 +413,14 @@ def tag_filter(tag):
     return {"Name": f"tag:{key}", "Values": [value]}
 
 
+def vpc_filter(resource):
+    """Return the filter that finds what is in a VPC.
+
+    resource is the VPC, or anything in it that names its VPC's ID.
+    """
+    return {"Name": "vpc-id", "Values": [resource["VpcId"]]}
+
+
 def only_one(found, tag, kind, kinds):
     """Return the one resource found, or raise a Problem that says what is wrong."""
     key, value = tag
@@ -382,6 +429,32 @@ def only_one(found, tag, kind, kinds):
     if len(found) > 1:
         raise Problem(messages.MORE_THAN_ONE.format(count=len(found), kinds=kinds, key=key, value=value))
     return found[0]
+
+
+def only_one_in(vpc, found, tag, name, kind, kinds):
+    """Return the one resource found by its name in a VPC, or raise a Problem."""
+    details = {"name": name, "vpc": vpc["VpcId"]}
+    kind = messages.NAMED_IN_VPC.format(kind=kind, **details)
+    kinds = messages.NAMED_IN_VPC.format(kind=kinds, **details)
+    return only_one(found, tag, kind, kinds)
+
+
+def routes_to_internet(route_table):
+    """True if a route table sends 0.0.0.0/0 to an internet gateway.
+
+    An active route also shows that the internet gateway is attached to the VPC.
+    """
+    return any(
+        route.get("DestinationCidrBlock") == "0.0.0.0/0"
+        and route.get("GatewayId", "").startswith("igw-")
+        and route.get("State") == "active"
+        for route in route_table["Routes"]
+    )
+
+
+def only_local_routes(route_table):
+    """True if a route table holds only the local route of its VPC."""
+    return all(route.get("GatewayId") == "local" for route in route_table["Routes"])
 
 
 def rules_for_port(group, port):
