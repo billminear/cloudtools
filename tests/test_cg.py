@@ -23,6 +23,7 @@ RUN = {
     "account": IDENTITY["Account"],
     "arn": IDENTITY["Arn"],
     "time": "2020-01-01 00:00 UTC",
+    "remarks": [],
 }
 
 SAMPLE_RESULTS = [
@@ -133,6 +134,28 @@ class ScoreTest(unittest.TestCase):
             with self.subTest(met=met, graded=graded):
                 self.assertEqual(cg.score(results(met, graded)), expected)
 
+    def test_each_need_is_worth_the_same(self):
+        # One need with 2 criteria and one with 3. Each is worth 5 points.
+        cases = [
+            ([True, True], [True, True, True], 10.0),
+            ([True, False], [True, True, True], 7.5),
+            ([False, False], [True, False, False], 1.7),
+            ([False, False], [False, False, False], 0.0),
+        ]
+        for first, second, expected in cases:
+            with self.subTest(first=first, second=second):
+                sample = [cg.Result("criterion", passed, need="One") for passed in first]
+                sample += [cg.Result("criterion", passed, need="Two") for passed in second]
+                self.assertEqual(cg.score(sample), expected)
+
+    def test_the_score_is_the_sum_of_the_points_shown(self):
+        # Four needs, at 2.5 points each. Half of one need is 1.25 points, which shows as 1.3.
+        sample = []
+        for need in ("One", "Two", "Three", "Four"):
+            sample += [cg.Result("criterion", passed, need=need) for passed in (True, False)]
+        self.assertEqual(cg.points(sample[:2], most=2.5), 1.3)
+        self.assertEqual(cg.score(sample), 5.2)
+
     def test_score_bar(self):
         self.assertEqual(cg.score_bar(7.5), "[███████▌  ]")
         self.assertEqual(cg.score_bar(10.0), "[██████████]")
@@ -170,6 +193,33 @@ class ScreenTest(unittest.TestCase):
             "  " + messages.SCORE_LATER.format(met=1, graded=2, others=1),
         ]
         self.assertEqual(cg.screen(RUN, sample).split("\n")[2:], expected)
+
+    def test_criteria_are_grouped_by_need(self):
+        rule = " " + cg.RULE
+        sample = [
+            cg.Result("The first example works.", True, need="One"),
+            cg.Result("The second example works.", False, need="One"),
+            cg.Result("The third example works.", True, need="Two"),
+        ]
+        score = messages.SCORE.format(score="7.5", bar="[███████▌  ]", met=2, graded=3)
+        expected = [
+            rule,
+            "  " + messages.NEED.format(need="One", points=2.5, most=5),
+            "  PASS  The first example works.",
+            "  FAIL  The second example works.",
+            rule,
+            "  " + messages.NEED.format(need="Two", points=5, most=5),
+            "  PASS  The third example works.",
+            rule,
+            "  " + score,
+        ]
+        self.assertEqual(cg.screen(RUN, sample).split("\n")[2:], expected)
+
+    def test_remarks_are_listed_and_cost_nothing(self):
+        run = dict(RUN, remarks=["A remark."])
+        score = messages.SCORE.format(score="10.0", bar="[██████████]", met=1, graded=1)
+        expected = [f"  {messages.REMARK}  A remark.", " " + cg.RULE, "  " + score]
+        self.assertEqual(cg.screen(run, SAMPLE_RESULTS[:1]).split("\n")[-3:], expected)
 
     def test_color_wraps_only_the_word(self):
         line = cg.result_line(SAMPLE_RESULTS[2], color=True)
@@ -215,6 +265,14 @@ class RunCriterionTest(unittest.TestCase):
 
         result = cg.run_criterion(check, None)
         self.assertEqual((result.passed, result.note), (None, None))
+
+    def test_the_need_is_kept(self):
+        @aws.criterion("A criterion.", need="One")
+        def check(aws_object):
+            return True
+
+        result = cg.run_criterion(check, None)
+        self.assertEqual((result.passed, result.need), (True, "One"))
 
     def test_a_bug_fails_without_stopping_cg(self):
         def check(aws_object):

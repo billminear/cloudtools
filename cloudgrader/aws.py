@@ -6,8 +6,8 @@ returned, for the report. It refuses any call that could change the account.
 
 The lookups the check files share (find a resource by its tag, read a
 security group's rules, find a subnet's route table, read a bucket policy,
-read an alarm's history, read a budget's alerts, search CloudTrail, load a
-web page) are methods on Aws too.
+read an alarm's history, read a budget's alerts, list what is in a VPC,
+search CloudTrail, load a web page) are methods on Aws too.
 """
 
 import http.client
@@ -70,18 +70,20 @@ class Call:
     error: str = None
 
 
-def criterion(text, instructor=False):
+def criterion(text, instructor=False, need=None):
     """Mark a check function as one acceptance criterion.
 
     text is the criterion exactly as the ticket words it. The function takes
     an Aws object and returns True for PASS or False for FAIL.
     instructor=True is for a criterion that no AWS call can show. cg lists it
     as checked by the instructor and never runs its function.
+    need groups the criteria that show one need is met, as in need="The page".
     """
 
     def mark(function):
         function.criterion = text
         function.instructor = instructor
+        function.need = need
         return function
 
     return mark
@@ -94,6 +96,7 @@ class Aws:
         self.session = session or boto3.Session()
         self.region = region
         self.calls = []  # every Call, in order, for the report
+        self.remarks = []  # what cg found that is worth a look but fails no criterion
         self._clients = {}
         self._done = {}  # each Call already made, so a repeat is not sent again
 
@@ -167,6 +170,70 @@ class Aws:
         response = self.call("ec2", "DescribeVpcs", Filters=[tag_filter(tag)])
         return only_one(response["Vpcs"], tag, messages.VPC, messages.VPCS)
 
+    def vpc_named(self, name, tag):
+        """Return the one VPC with this name or this tag."""
+        # A VPC's name is its Name tag.
+        found = [vpc for vpc in self.call("ec2", "DescribeVpcs")["Vpcs"] if is_named(vpc, name) or has_tag(vpc, tag)]
+        key, value = tag
+        details = {"name": name, "key": key, "value": value}
+        if not found:
+            raise Problem(messages.NO_VPC.format(**details))
+        if len(found) > 1:
+            raise Problem(messages.MORE_VPCS.format(count=len(found), **details))
+        return found[0]
+
+    def everything_in(self, vpc):
+        """Return everything a person builds in a VPC, as (ID, resource) pairs.
+
+        It leaves out what AWS makes with every VPC: the main route table and
+        the default security group.
+        """
+        in_vpc = vpc_filter(vpc)
+        live = {"Name": "instance-state-name", "Values": LIVE_STATES}
+        live_nat = {"Name": "state", "Values": LIVE_NAT_STATES}
+        attached = {"Name": "attachment.vpc-id", "Values": [vpc["VpcId"]]}
+
+        gateways = self.call("ec2", "DescribeInternetGateways", Filters=[attached])["InternetGateways"]
+        route_tables = self.call("ec2", "DescribeRouteTables", Filters=[in_vpc])["RouteTables"]
+        groups = self.call("ec2", "DescribeSecurityGroups", Filters=[in_vpc])["SecurityGroups"]
+        servers = instances_in(self.call("ec2", "DescribeInstances", Filters=[in_vpc, live]))
+        nat_gateways = self.call("ec2", "DescribeNatGateways", Filter=[in_vpc, live_nat])["NatGateways"]
+
+        # A volume or an address names what uses it, not its VPC. An empty
+        # filter is an error, so skip the call when nothing can use one.
+        volumes = []
+        if servers:
+            on_servers = {
+                "Name": "attachment.instance-id", "Values": [server["InstanceId"] for server in servers]}
+            volumes = self.call("ec2", "DescribeVolumes", Filters=[on_servers])["Volumes"]
+        addresses = []
+        address_ids = [
+            address["AllocationId"]
+            for nat_gateway in nat_gateways
+            for address in nat_gateway.get("NatGatewayAddresses", [])
+            if "AllocationId" in address
+        ]
+        if address_ids:
+            addresses = self.call("ec2", "DescribeAddresses", AllocationIds=address_ids)["Addresses"]
+
+        route_tables = [table for table in route_tables if not is_main(table)]
+        groups = [group for group in groups if group["GroupName"] != "default"]
+        return [
+            (resource[id_name], resource)
+            for id_name, resources in [
+                ("VpcId", [vpc]),
+                ("SubnetId", self.subnets(vpc)),
+                ("InternetGatewayId", gateways),
+                ("RouteTableId", route_tables),
+                ("GroupId", groups),
+                ("InstanceId", servers),
+                ("VolumeId", volumes),
+                ("NatGatewayId", nat_gateways),
+                ("AllocationId", addresses),
+            ]
+            for resource in resources
+        ]
+
     def subnets(self, vpc):
         """Return every subnet in a VPC."""
         return self.call("ec2", "DescribeSubnets", Filters=[vpc_filter(vpc)])["Subnets"]
@@ -185,6 +252,11 @@ class Aws:
         found = response["SecurityGroups"]
         return only_one_in(vpc, found, tag, name, messages.SECURITY_GROUP, messages.SECURITY_GROUPS)
 
+    def security_groups_on(self, instance):
+        """Return every security group an EC2 instance uses."""
+        ids = [group["GroupId"] for group in instance["SecurityGroups"]]
+        return self.call("ec2", "DescribeSecurityGroups", GroupIds=ids)["SecurityGroups"]
+
     def own_route_table(self, subnet):
         """Return the route table a subnet is associated with, or None if there is none."""
         own_filter = {"Name": "association.subnet-id", "Values": [subnet["SubnetId"]]}
@@ -192,7 +264,10 @@ class Aws:
         return found[0] if found else None
 
     def route_table(self, subnet):
-        """Return the route table a subnet uses."""
+        """Return the route table a subnet uses.
+
+        subnet is the subnet, or anything in it that names its subnet's ID.
+        """
         own = self.own_route_table(subnet)
         if own:
             return own
@@ -215,6 +290,15 @@ class Aws:
         response = self.call("ec2", "DescribeNatGateways", Filter=filters)
         return only_one_named(response["NatGateways"], tag, name, messages.NAT_GATEWAY, messages.NAT_GATEWAYS)
 
+    def nat_gateway_with_id(self, nat_gateway_id):
+        """Return the NAT gateway with this ID."""
+        return self.call("ec2", "DescribeNatGateways", NatGatewayIds=[nat_gateway_id])["NatGateways"][0]
+
+    def instances(self):
+        """Return every EC2 instance that is not terminated."""
+        state_filter = {"Name": "instance-state-name", "Values": LIVE_STATES}
+        return instances_in(self.call("ec2", "DescribeInstances", Filters=[state_filter]))
+
     def instance(self, tag, name=None):
         """Return the one EC2 instance with this tag, and this name if given, that is not terminated."""
         state_filter = {"Name": "instance-state-name", "Values": LIVE_STATES}
@@ -222,7 +306,7 @@ class Aws:
         if name:
             filters.append(tag_filter(("Name", name)))
         response = self.call("ec2", "DescribeInstances", Filters=filters)
-        found = [instance for reservation in response["Reservations"] for instance in reservation["Instances"]]
+        found = instances_in(response)
         if name:
             return only_one_named(found, tag, name, messages.EC2_INSTANCE, messages.EC2_INSTANCES)
         return only_one(found, tag, messages.EC2_INSTANCE, messages.EC2_INSTANCES)
@@ -330,6 +414,32 @@ class Aws:
         names = [bucket["Name"] for bucket in response["Buckets"]]
         found = [name for name in names if wanted in self.bucket_tags(name)]
         return only_one(found, tag, messages.S3_BUCKET, messages.S3_BUCKETS)
+
+    def bucket_named(self, start, tag):
+        """Return the name of the one S3 bucket with a name that starts this way or with this tag."""
+        key, value = tag
+        wanted = {"Key": key, "Value": value}
+        names = [bucket["Name"] for bucket in self.call("s3", "ListBuckets")["Buckets"]]
+        found = [name for name in names if name.startswith(start) or wanted in self.bucket_tags(name)]
+        details = {"start": start, "key": key, "value": value}
+        if not found:
+            raise Problem(messages.NO_BUCKET.format(**details))
+        if len(found) > 1:
+            raise Problem(messages.MORE_BUCKETS.format(count=len(found), **details))
+        return found[0]
+
+    def blocks_public_access(self, bucket):
+        """True if all four of an S3 bucket's Block Public Access settings are on."""
+        try:
+            response = self.call("s3", "GetPublicAccessBlock", Bucket=bucket)
+        except AwsError as error:
+            # AWS answers with this error when a bucket has none of the settings.
+            if "NoSuchPublicAccessBlockConfiguration" in str(error):
+                return False
+            raise
+        settings = response["PublicAccessBlockConfiguration"]
+        names = ["BlockPublicAcls", "IgnorePublicAcls", "BlockPublicPolicy", "RestrictPublicBuckets"]
+        return all(settings.get(name) for name in names)
 
     def bucket_tags(self, bucket):
         """Return an S3 bucket's tags, as a list of Key and Value pairs."""
@@ -486,6 +596,12 @@ class Aws:
                 return True
         raise Problem(messages.NO_SESSION.format(instance=instance_id))
 
+    def session_manager_status(self, instance):
+        """Return the status Session Manager shows for an EC2 instance, or None if it shows none."""
+        id_filter = {"Key": "InstanceIds", "Values": [instance["InstanceId"]]}
+        found = self.call("ssm", "DescribeInstanceInformation", Filters=[id_filter])["InstanceInformationList"]
+        return found[0]["PingStatus"] if found else None
+
     def public_address(self, instance):
         """Return an EC2 instance's public IPv4 address."""
         # A stopped EC2 instance has no PublicIpAddress in its description.
@@ -552,6 +668,27 @@ def vpc_filter(resource):
     return {"Name": "vpc-id", "Values": [resource["VpcId"]]}
 
 
+def tags_of(resource):
+    """Return a resource's tags as a dictionary. A resource with no tags may not list any."""
+    return {tag["Key"]: tag["Value"] for tag in resource.get("Tags", [])}
+
+
+def has_tag(resource, tag):
+    """True if a resource has this tag."""
+    key, value = tag
+    return tags_of(resource).get(key) == value
+
+
+def is_named(resource, name):
+    """True if a resource has this name."""
+    return has_tag(resource, ("Name", name))
+
+
+def instances_in(response):
+    """Return every EC2 instance in a DescribeInstances answer, which lists them in groups."""
+    return [instance for reservation in response["Reservations"] for instance in reservation["Instances"]]
+
+
 def only_one(found, tag, kind, kinds):
     """Return the one resource found, or raise a Problem that says what is wrong."""
     key, value = tag
@@ -601,6 +738,20 @@ def routes_to_nat(route_table, nat_gateway):
     )
 
 
+def nat_gateway_route(route_table):
+    """Return the ID of the NAT gateway a route table sends 0.0.0.0/0 to, or None."""
+    for route in route_table["Routes"]:
+        to_nat = route.get("NatGatewayId", "").startswith("nat-")
+        if route.get("DestinationCidrBlock") == "0.0.0.0/0" and to_nat and route.get("State") == "active":
+            return route["NatGatewayId"]
+    return None
+
+
+def is_main(route_table):
+    """True if this is the main route table of its VPC."""
+    return any(association.get("Main") for association in route_table.get("Associations", []))
+
+
 def only_local_routes(route_table):
     """True if a route table holds only the local route of its VPC."""
     return all(route.get("GatewayId") == "local" for route in route_table["Routes"])
@@ -631,6 +782,15 @@ def inbound_rules(group):
         for rule in group["IpPermissions"]
         for source in sources(rule)
     }
+
+
+def rule_text(rule):
+    """Print one entry of inbound_rules in words, such as: TCP 22 from 0.0.0.0/0"""
+    protocol, first, last, (_, source) = rule
+    if protocol == "-1":  # "-1" means all traffic, every port
+        return messages.ALL_TRAFFIC_FROM.format(source=source)
+    ports = first if first == last else f"{first}-{last}"
+    return messages.PORTS_FROM.format(protocol=protocol.upper(), ports=ports, source=source)
 
 
 def changes_port(event, port):
