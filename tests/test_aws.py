@@ -286,6 +286,15 @@ class RuleHelperTest(unittest.TestCase):
     def test_udp_does_not_cover_a_tcp_port(self):
         self.assertFalse(aws.covers_port({"IpProtocol": "udp", "FromPort": 1500, "ToPort": 1500}, 1500))
 
+    def test_a_port_is_found_anywhere_in_an_event_record(self):
+        for part in ["requestParameters", "responseElements"]:
+            record = {part: {"rules": {"items": [{"fromPort": 80, "toPort": 80}]}}}
+            self.assertTrue(aws.shows_port(record, 80))
+            self.assertFalse(aws.shows_port(record, 22))
+
+    def test_an_event_record_without_a_port(self):
+        self.assertFalse(aws.shows_port({"requestParameters": None, "responseElements": {"items": []}}, 80))
+
     def test_sources_lists_every_kind(self):
         rule = {
             "IpRanges": [{"CidrIp": "0.0.0.0/0"}],
