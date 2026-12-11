@@ -415,12 +415,17 @@ class Aws:
         found = [name for name in names if wanted in self.bucket_tags(name)]
         return only_one(found, tag, messages.S3_BUCKET, messages.S3_BUCKETS)
 
-    def bucket_named(self, start, tag):
-        """Return the name of the one S3 bucket with a name that starts this way or with this tag."""
+    def buckets_named(self, start, tag):
+        """Return the names of every S3 bucket with a name that starts this way or with this tag."""
         key, value = tag
         wanted = {"Key": key, "Value": value}
         names = [bucket["Name"] for bucket in self.call("s3", "ListBuckets")["Buckets"]]
-        found = [name for name in names if name.startswith(start) or wanted in self.bucket_tags(name)]
+        return [name for name in names if name.startswith(start) or wanted in self.bucket_tags(name)]
+
+    def bucket_named(self, start, tag):
+        """Return the name of the one S3 bucket with a name that starts this way or with this tag."""
+        found = self.buckets_named(start, tag)
+        key, value = tag
         details = {"start": start, "key": key, "value": value}
         if not found:
             raise Problem(messages.NO_BUCKET.format(**details))

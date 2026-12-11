@@ -608,11 +608,10 @@ class Lab13Test(unittest.TestCase):
         self.answer_bucket_tags(BUCKET, TAG)
         self.assertTrue(self.check(lab13.everything_has_the_tag))
 
-    def test_tag_fails_without_the_bucket(self):
+    def test_tag_passes_without_the_bucket(self):
         self.answer_empty_vpc()
         self.answer_buckets()
-        self.assert_problem(lab13.everything_has_the_tag, messages.NO_BUCKET,
-                            start=lab13.BUCKET_START, key=KEY, value=VALUE)
+        self.assertTrue(self.check(lab13.everything_has_the_tag))
 
     def test_tag_fails_without_the_vpc(self):
         self.answer_vpcs({"VpcId": "vpc-default"})

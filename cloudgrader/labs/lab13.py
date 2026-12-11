@@ -148,9 +148,10 @@ def everything_has_the_tag(aws):
     key, value = TAG
     built = aws.everything_in(aws.vpc_named(VPC, TAG))
     missing = [name for name, resource in built if not has_tag(resource, TAG)]
-    bucket = aws.bucket_named(BUCKET_START, TAG)
-    if {"Key": key, "Value": value} not in aws.bucket_tags(bucket):
-        missing.append(bucket)
+    # A bucket that was never made has no tag to check. It costs the storage need only.
+    for bucket in aws.buckets_named(BUCKET_START, TAG):
+        if {"Key": key, "Value": value} not in aws.bucket_tags(bucket):
+            missing.append(bucket)
     if not missing:
         return True
     raise Problem(messages.NOT_TAGGED.format(key=key, value=value, resources=", ".join(missing)))
