@@ -36,7 +36,7 @@ class Result:
     """One criterion's outcome."""
 
     text: str
-    passed: bool
+    passed: bool | None  # None when the instructor checks it, not cg
     note: str = None  # why it failed, when cg knows
 
 
@@ -184,6 +184,8 @@ def criteria(check_file):
 
 def run_criterion(check, aws):
     """Run one criterion's check. Any error makes it FAIL, with a note for the report."""
+    if getattr(check, "instructor", False):
+        return Result(check.criterion, None)
     try:
         return Result(check.criterion, bool(check(aws)))
     except Problem as problem:
@@ -227,19 +229,30 @@ def result_line(result, color):
 
 def screen(run, results, color=False):
     """The lines cg prints, without the Saved line."""
-    points = score(results)
-    met = sum(result.passed for result in results)
+    graded = [result for result in results if result.passed is not None]
+    others = [result for result in results if result.passed is None]
     lines = [
         " " + messages.TITLE.format(version=run["version"], lab=run["lab"], tickets=run["tickets"]),
         " " + messages.ACCOUNT_LINE.format(account=run["account"], time=run["time"]),
         " " + RULE,
     ]
-    lines += [result_line(result, color) for result in results]
-    lines += [
-        " " + RULE,
-        "  " + messages.SCORE.format(score=f"{points:.1f}", bar=score_bar(points), met=met, graded=len(results)),
-    ]
+    lines += [result_line(result, color) for result in graded]
+    lines.append(" " + RULE)
+    if others:
+        lines.append("  " + messages.BY_INSTRUCTOR)
+        lines += ["        " + result.text for result in others]
+        lines.append(" " + RULE)
+    lines.append("  " + score_line(graded, others))
     return "\n".join(lines)
+
+
+def score_line(graded, others):
+    """The score. With criteria left for the instructor to check, only a count."""
+    met = sum(result.passed for result in graded)
+    if others:
+        return messages.SCORE_LATER.format(met=met, graded=len(graded), others=len(others))
+    points = score(graded)
+    return messages.SCORE.format(score=f"{points:.1f}", bar=score_bar(points), met=met, graded=len(graded))
 
 
 def report(run, results, calls):

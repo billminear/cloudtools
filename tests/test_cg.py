@@ -156,6 +156,21 @@ class ScreenTest(unittest.TestCase):
         ])
         self.assertEqual(cg.screen(RUN, SAMPLE_RESULTS), expected)
 
+    def test_criteria_the_instructor_checks_are_listed_with_no_score(self):
+        rule = " " + cg.RULE
+        sample = [SAMPLE_RESULTS[0], SAMPLE_RESULTS[2], cg.Result("The fifth example works.", None)]
+        expected = [
+            rule,
+            "  PASS  The first example works.",
+            "  FAIL  The third example works.",
+            rule,
+            "  " + messages.BY_INSTRUCTOR,
+            "        The fifth example works.",
+            rule,
+            "  " + messages.SCORE_LATER.format(met=1, graded=2, others=1),
+        ]
+        self.assertEqual(cg.screen(RUN, sample).split("\n")[2:], expected)
+
     def test_color_wraps_only_the_word(self):
         line = cg.result_line(SAMPLE_RESULTS[2], color=True)
         self.assertEqual(line, f"  {cg.RED}FAIL{cg.RESET}  {SAMPLE_RESULTS[2].text}")
@@ -192,6 +207,14 @@ class RunCriterionTest(unittest.TestCase):
         check.criterion = "A criterion."
         result = cg.run_criterion(check, None)
         self.assertEqual((result.passed, result.note), (False, messages.AWS_ERROR))
+
+    def test_a_criterion_the_instructor_checks_is_not_run(self):
+        @aws.criterion("A criterion.", instructor=True)
+        def check(aws_object):
+            raise AssertionError("cg ran a check it leaves to the instructor")
+
+        result = cg.run_criterion(check, None)
+        self.assertEqual((result.passed, result.note), (None, None))
 
     def test_a_bug_fails_without_stopping_cg(self):
         def check(aws_object):
