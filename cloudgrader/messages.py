@@ -6,9 +6,9 @@ reworded in one pass. Keep each {name} in braces: the code fills it in.
 """
 
 # Starting cg
-USAGE = "Usage: cg <lab number>. Example: cg 3"
-NOT_A_LAB = "There is no Lab {text}. Use a lab number from 1 to {last}."
-NO_CHECK_FILE = "cg cannot grade Lab {lab} yet."
+USAGE = "Usage: cg <lab number> or cg <name>. The names are: {names}. Example: cg 3"
+NOT_A_LAB = "cg does not know {text}. Use a lab number from 1 to {last}, or one of these names: {names}."
+NO_CHECK_FILE = "cg cannot grade {name} yet."
 
 # The version check
 BEHIND = "This copy of cloudtools is out of date. cg graded nothing."
@@ -22,7 +22,10 @@ NO_ACCOUNT = "cg could not read your AWS account. cg graded nothing."
 START_SESSION = "Start your lab session, then run cg in AWS CloudShell."
 
 # The screen and the top of the report
-TITLE = "cloudgrader {version} · Lab {lab} · {tickets}"
+LAB_NAME = "Lab {number}"
+MIDTERM_NAME = "Midterm Skills Exam"
+PRACTICE_NAME = "Midterm Practice Scenario"
+TITLE = "cloudgrader {version} · {name} · {tickets}"
 ACCOUNT_LINE = "Account {account} · {time}"
 PASS = "PASS"
 FAIL = "FAIL"
@@ -33,6 +36,7 @@ REMARK = "NOTE"
 SCORE_LATER = "{met} of {graded} criteria met. Your instructor checks the other {others}."
 SEE_REPORT = "The report says why each FAIL failed."
 SAVED = "Saved {path}. Upload it to Blackboard."
+SAVED_NO_UPLOAD = "Saved {path}."
 CANNOT_SAVE = "cg could not save the report: {error}"
 
 # Only in the report
@@ -49,6 +53,7 @@ CALL_ERROR = "The call failed:"
 AWS_ERROR = "AWS returned an error. It is shown under the calls cg made."
 CG_ERROR = "cg hit an error of its own: {error}. Tell your instructor."
 NONE_FOUND = "No {kind} has the tag {key} = {value}."
+NONE_FOUND_OR_NAMED = "No {kind} has the tag {key} = {value} or the name {name}."
 MORE_THAN_ONE = "{count} {kinds} have the tag {key} = {value}. Only one should. Delete the extras, or remove their {key} tag."
 NAMED = "{kind} named {name}"
 NAMED_IN_VPC = "{kind} named {name} in the VPC {vpc}"
@@ -117,6 +122,7 @@ NOT_BLOCKED = "Block Public Access is not fully on for the S3 bucket {bucket}."
 NOT_TAGGED = "These do not have the tag {key} = {value}: {resources}."
 
 # Remarks, which cost nothing. They show on the screen and in the report.
+OTHER_NAME = "The name of the {kind} {resource} should be {name}. The wrong name costs no points."
 OTHER_WEB_RULES = "The web server also allows this inbound traffic: {rules}. It costs no points."
 ALL_TRAFFIC_FROM = "all traffic from {source}"
 PORTS_FROM = "{protocol} {ports} from {source}"
