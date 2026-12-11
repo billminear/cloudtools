@@ -6,7 +6,8 @@ returned, for the report. It refuses any call that could change the account.
 
 The lookups the check files share (find a resource by its tag, read a
 security group's rules, find a subnet's route table, read a bucket policy,
-search CloudTrail, load a web page) are methods on Aws too.
+read an alarm's history, search CloudTrail, load a web page) are methods on
+Aws too.
 """
 
 import http.client
@@ -17,6 +18,7 @@ from datetime import timezone
 from fnmatch import fnmatchcase
 
 import boto3
+import jmespath  # comes with boto3
 from botocore import xform_name
 from botocore.exceptions import BotoCoreError, ClientError
 
@@ -64,7 +66,7 @@ class Call:
     """One AWS call or page load, as the report shows it."""
 
     cli: str
-    output: dict | str = None  # what AWS returned, or a web page's text
+    output: dict | list | str = None  # what AWS returned, or a web page's text
     error: str = None
 
 
@@ -98,25 +100,28 @@ class Aws:
             self._clients[service] = self.session.client(service, region_name=self.region)
         return self._clients[service]
 
-    def call(self, service, operation, cli=None, **params):
+    def call(self, service, operation, cli=None, query=None, **params):
         """Make one read-only call and return what AWS sent back.
 
         service and operation are the API names, such as "ec2" and
         "DescribeSecurityGroups". params are the operation's parameters.
         cli is a hand-written CLI line, only for a call the builder cannot print.
+        query keeps only part of a long answer, as the AWS CLI's --query does.
         Raises AwsError if the call fails.
         """
         if not operation.startswith(READ_ONLY_PREFIXES):
             raise ValueError(f"{operation} could change the account. cg only reads.")
 
         # The same call twice gives the same answer, so send it once.
-        key = (service, operation, json.dumps(params, sort_keys=True, default=str))
+        key = (service, operation, json.dumps(params, sort_keys=True, default=str), query)
         if key not in self._done:
-            record = Call(cli or cli_line(service, operation, params, self.region_flag()))
+            record = Call(cli or cli_line(service, operation, params, self.region_flag(), query))
             self.calls.append(record)
             self._done[key] = record
             try:
                 record.output = self._send(service, operation, params)
+                if query:
+                    record.output = jmespath.search(query, record.output)
             except (ClientError, BotoCoreError) as error:
                 record.error = str(error)
 
@@ -214,6 +219,42 @@ class Aws:
         if name:
             return only_one_named(found, tag, name, messages.EC2_INSTANCE, messages.EC2_INSTANCES)
         return only_one(found, tag, messages.EC2_INSTANCE, messages.EC2_INSTANCES)
+
+    def topic(self, name):
+        """Return the ARN of the SNS topic with this name."""
+        # A Region holds only one topic with a given name. A topic's ARN ends in its name.
+        for topic in self.call("sns", "ListTopics")["Topics"]:
+            if topic["TopicArn"].split(":")[-1] == name:
+                return topic["TopicArn"]
+        raise Problem(messages.NO_TOPIC.format(name=name))
+
+    def subscriptions(self, topic):
+        """Return every subscription to an SNS topic."""
+        return self.call("sns", "ListSubscriptionsByTopic", TopicArn=topic)["Subscriptions"]
+
+    def alarm(self, name):
+        """Return the CloudWatch alarm with this name."""
+        # A Region holds only one alarm with a given name.
+        alarms = self.call("cloudwatch", "DescribeAlarms", AlarmNames=[name])["MetricAlarms"]
+        if not alarms:
+            raise Problem(messages.NO_ALARM.format(name=name))
+        return alarms[0]
+
+    def alarm_history(self, alarm, kind):
+        """Return the details of every event of one kind in an alarm's history, newest first.
+
+        kind is StateUpdate, for a change of state, or Action, for a notification.
+        """
+        history = self.call(
+            "cloudwatch", "DescribeAlarmHistory", AlarmName=alarm["AlarmName"], ScanBy="TimestampDescending")
+        found = []
+        for item in history["AlarmHistoryItems"]:
+            details = json.loads(item["HistoryData"])
+            if item["HistoryItemType"] == "ConfigurationUpdate" and details.get("type") == "Delete":
+                break  # everything older belongs to a deleted alarm with the same name
+            if item["HistoryItemType"] == kind:
+                found.append(details)
+        return found
 
     def volume(self, tag):
         """Return the one EBS volume with this tag."""
@@ -380,6 +421,17 @@ class Aws:
             raise Problem(messages.NO_EVENT_YET.format(event=event, resource=resource_id))
         after = after.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
         raise Problem(messages.NO_EVENT_AFTER.format(event=event, resource=resource_id, time=after))
+
+    def tags_listed_with_cli(self, key):
+        """True if CloudTrail Event history shows the AWS CLI listing the tags with this key."""
+        # The console lists tags too, many times a day. Keep only the AWS CLI's events.
+        lookup = {"AttributeKey": "EventName", "AttributeValue": "DescribeTags"}
+        events = self.call(
+            "cloudtrail", "LookupEvents", query='Events[?contains(CloudTrailEvent, `"aws-cli/"`)]',
+            LookupAttributes=[lookup])
+        if any(lists_tags(json.loads(event["CloudTrailEvent"]), key) for event in events):
+            return True
+        raise Problem(messages.NO_TAG_LIST_YET.format(key=key))
 
     def session_found(self, instance):
         """True if Session Manager has connected to this EC2 instance, now or before."""
@@ -559,6 +611,19 @@ def shows_port(record, port):
     return any(shows_port(part, port) for part in record.values())
 
 
+def lists_tags(record, key):
+    """True if a CloudTrail record shows the AWS CLI listing the tags with this key."""
+    if not record["userAgent"].startswith("aws-cli/") or "errorCode" in record:
+        return False
+    # With no filters, the AWS CLI lists every tag, so the tags with this key are in the list.
+    request = record.get("requestParameters") or {}
+    filters = request.get("filterSet", {}).get("items", [])
+    return not filters or any(
+        item["name"] == "key" and {"value": key} in item["valueSet"]["items"]
+        for item in filters
+    )
+
+
 def sources(rule):
     """List every source an inbound rule allows, as (kind, value) pairs."""
     found = []
@@ -620,7 +685,7 @@ def matches(value, patterns):
 # The CLI line builder
 
 
-def cli_line(service, operation, params, region=None):
+def cli_line(service, operation, params, region=None, query=None):
     """Build the AWS CLI command that makes the same call.
 
     DescribeSecurityGroups with a tag filter prints as
@@ -634,6 +699,8 @@ def cli_line(service, operation, params, region=None):
         else:
             words.append(f"--{option}")
             words.extend(cli_values(value))
+    if query:
+        words += ["--query", shlex.quote(query)]
     if region:
         words += ["--region", region]
     return " ".join(words)
