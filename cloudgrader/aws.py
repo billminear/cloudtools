@@ -35,6 +35,13 @@ CLI_SERVICE_NAMES = {"s3": "s3api"}
 # instance, such as one from a retry, is left out.
 LIVE_STATES = ["pending", "running", "stopping", "stopped"]
 
+# NAT gateway states that count as "still there". A deleted one stays in
+# the list for a while.
+LIVE_NAT_STATES = ["pending", "available"]
+
+# Session Manager statuses that mean a session never connected
+NOT_CONNECTED = ["Connecting", "Failed"]
+
 # Loading a web page
 PAGE_TIMEOUT = 10  # seconds to wait for an answer
 PAGE_LIMIT = 100_000  # the most bytes of a page to read
@@ -182,11 +189,30 @@ class Aws:
         response = self.call("ec2", "DescribeRouteTables", Filters=[vpc_filter(subnet), main_filter])
         return response["RouteTables"][0]
 
-    def instance(self, tag):
-        """Return the one EC2 instance with this tag that is not terminated."""
+    def route_table_in(self, vpc, tag, name):
+        """Return the one route table in a VPC with this tag and this name."""
+        filters = [vpc_filter(vpc), tag_filter(tag), tag_filter(("Name", name))]
+        response = self.call("ec2", "DescribeRouteTables", Filters=filters)
+        return only_one_in(vpc, response["RouteTables"], tag, name, messages.ROUTE_TABLE, messages.ROUTE_TABLES)
+
+    def nat_gateway(self, tag, name):
+        """Return the one NAT gateway with this tag and this name that is not deleted."""
+        state_filter = {"Name": "state", "Values": LIVE_NAT_STATES}
+        filters = [tag_filter(tag), tag_filter(("Name", name)), state_filter]
+        # This call names its parameter Filter, without an s.
+        response = self.call("ec2", "DescribeNatGateways", Filter=filters)
+        return only_one_named(response["NatGateways"], tag, name, messages.NAT_GATEWAY, messages.NAT_GATEWAYS)
+
+    def instance(self, tag, name=None):
+        """Return the one EC2 instance with this tag, and this name if given, that is not terminated."""
         state_filter = {"Name": "instance-state-name", "Values": LIVE_STATES}
-        response = self.call("ec2", "DescribeInstances", Filters=[tag_filter(tag), state_filter])
+        filters = [tag_filter(tag), state_filter]
+        if name:
+            filters.append(tag_filter(("Name", name)))
+        response = self.call("ec2", "DescribeInstances", Filters=filters)
         found = [instance for reservation in response["Reservations"] for instance in reservation["Instances"]]
+        if name:
+            return only_one_named(found, tag, name, messages.EC2_INSTANCE, messages.EC2_INSTANCES)
         return only_one(found, tag, messages.EC2_INSTANCE, messages.EC2_INSTANCES)
 
     def volume(self, tag):
@@ -355,6 +381,17 @@ class Aws:
         after = after.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
         raise Problem(messages.NO_EVENT_AFTER.format(event=event, resource=resource_id, time=after))
 
+    def session_found(self, instance):
+        """True if Session Manager has connected to this EC2 instance, now or before."""
+        instance_id = instance["InstanceId"]
+        # Session Manager lists open sessions and ended ones separately.
+        for state in ("Active", "History"):
+            target = {"key": "Target", "value": instance_id}
+            sessions = self.call("ssm", "DescribeSessions", State=state, Filters=[target])["Sessions"]
+            if any(session["Status"] not in NOT_CONNECTED for session in sessions):
+                return True
+        raise Problem(messages.NO_SESSION.format(instance=instance_id))
+
     def public_address(self, instance):
         """Return an EC2 instance's public IPv4 address."""
         # A stopped EC2 instance has no PublicIpAddress in its description.
@@ -431,6 +468,13 @@ def only_one(found, tag, kind, kinds):
     return found[0]
 
 
+def only_one_named(found, tag, name, kind, kinds):
+    """Return the one resource found by its name, or raise a Problem."""
+    kind = messages.NAMED.format(kind=kind, name=name)
+    kinds = messages.NAMED.format(kind=kinds, name=name)
+    return only_one(found, tag, kind, kinds)
+
+
 def only_one_in(vpc, found, tag, name, kind, kinds):
     """Return the one resource found by its name in a VPC, or raise a Problem."""
     details = {"name": name, "vpc": vpc["VpcId"]}
@@ -447,6 +491,17 @@ def routes_to_internet(route_table):
     return any(
         route.get("DestinationCidrBlock") == "0.0.0.0/0"
         and route.get("GatewayId", "").startswith("igw-")
+        and route.get("State") == "active"
+        for route in route_table["Routes"]
+    )
+
+
+def routes_to_nat(route_table, nat_gateway):
+    """True if a route table sends 0.0.0.0/0 to this NAT gateway."""
+    # The route stays after the NAT gateway is deleted, but it is not active.
+    return any(
+        route.get("DestinationCidrBlock") == "0.0.0.0/0"
+        and route.get("NatGatewayId") == nat_gateway["NatGatewayId"]
         and route.get("State") == "active"
         for route in route_table["Routes"]
     )
