@@ -6,8 +6,8 @@ returned, for the report. It refuses any call that could change the account.
 
 The lookups the check files share (find a resource by its tag, read a
 security group's rules, find a subnet's route table, read a bucket policy,
-read an alarm's history, search CloudTrail, load a web page) are methods on
-Aws too.
+read an alarm's history, read a budget's alerts, search CloudTrail, load a
+web page) are methods on Aws too.
 """
 
 import http.client
@@ -70,15 +70,18 @@ class Call:
     error: str = None
 
 
-def criterion(text):
+def criterion(text, instructor=False):
     """Mark a check function as one acceptance criterion.
 
     text is the criterion exactly as the ticket words it. The function takes
     an Aws object and returns True for PASS or False for FAIL.
+    instructor=True is for a criterion that no AWS call can show. cg lists it
+    as checked by the instructor and never runs its function.
     """
 
     def mark(function):
         function.criterion = text
+        function.instructor = instructor
         return function
 
     return mark
@@ -149,6 +152,10 @@ class Aws:
         return self.region
 
     # Lookups the check files share
+
+    def account_id(self):
+        """Return the ID of the account cg is signed in to."""
+        return self.call("sts", "GetCallerIdentity")["Account"]
 
     def security_group(self, tag):
         """Return the one security group with this tag."""
@@ -256,6 +263,42 @@ class Aws:
                 found.append(details)
         return found
 
+    def budget(self, name):
+        """Return the budget with this name."""
+        # An account holds only one budget with a given name.
+        try:
+            response = self.call("budgets", "DescribeBudget", AccountId=self.account_id(), BudgetName=name)
+        except AwsError as error:
+            # AWS answers with this error when there is no such budget.
+            if "NotFoundException" in str(error):
+                raise Problem(messages.NO_BUDGET.format(name=name)) from error
+            raise
+        return response["Budget"]
+
+    def budget_tags(self, name):
+        """Return a budget's tags, as a list of Key and Value pairs."""
+        # A budget's ARN holds the account ID and the budget's name.
+        arn = f"arn:aws:budgets::{self.account_id()}:budget/{name}"
+        return self.call("budgets", "ListTagsForResource", ResourceARN=arn).get("ResourceTags", [])
+
+    def budget_alerts(self, name):
+        """Return every alert on a budget."""
+        response = self.call(
+            "budgets", "DescribeNotificationsForBudget", AccountId=self.account_id(), BudgetName=name)
+        return response.get("Notifications", [])
+
+    def alert_subscribers(self, name, kind, threshold):
+        """Return everything that a budget's alert notifies.
+
+        kind is ACTUAL or FORECASTED. threshold is a percentage of the budget.
+        """
+        # An alert has no ID. AWS finds it by these three settings.
+        alert = {"NotificationType": kind, "ComparisonOperator": "GREATER_THAN", "Threshold": threshold}
+        response = self.call(
+            "budgets", "DescribeSubscribersForNotification",
+            AccountId=self.account_id(), BudgetName=name, Notification=alert)
+        return response.get("Subscribers", [])
+
     def volume(self, tag):
         """Return the one EBS volume with this tag."""
         response = self.call("ec2", "DescribeVolumes", Filters=[tag_filter(tag)])
@@ -335,8 +378,7 @@ class Aws:
     def customer_policy(self, name):
         """Return the list of statements in the customer managed policy with this name."""
         # A policy's ARN holds the account ID and the policy's name.
-        account = self.call("sts", "GetCallerIdentity")["Account"]
-        arn = f"arn:aws:iam::{account}:policy/{name}"
+        arn = f"arn:aws:iam::{self.account_id()}:policy/{name}"
         try:
             policy = self.call("iam", "GetPolicy", PolicyArn=arn)["Policy"]
         except AwsError as error:
