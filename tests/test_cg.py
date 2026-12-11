@@ -1,6 +1,7 @@
 """Tests for cg.py: the command line, the version check, scoring, the screen, and the report."""
 
 import io
+import os
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -18,7 +19,8 @@ VERSION = "2020.01.01 (abc1234)"
 
 RUN = {
     "version": VERSION,
-    "lab": 1,
+    "name": "Lab 1",
+    "command": "cg 1",
     "tickets": "EXAMPLE",
     "account": IDENTITY["Account"],
     "arn": IDENTITY["Arn"],
@@ -64,35 +66,78 @@ def quietly(function, *args):
     return value, printed.getvalue()
 
 
-class ParseLabTest(unittest.TestCase):
+class ParseTargetTest(unittest.TestCase):
     def test_a_lab_number(self):
-        self.assertEqual(quietly(cg.parse_lab, ["1"])[0], 1)
-        self.assertEqual(quietly(cg.parse_lab, ["01"])[0], 1)
-        self.assertEqual(quietly(cg.parse_lab, [str(cg.LAST_LAB)])[0], cg.LAST_LAB)
-
-    def test_no_number_prints_usage(self):
-        value, printed = quietly(cg.parse_lab, [])
-        self.assertIsNone(value)
-        self.assertIn(messages.USAGE, printed)
-
-    def test_a_number_out_of_range(self):
-        for text in ["0", str(cg.LAST_LAB + 1), "one", "-1"]:
+        for text in ["1", "01", str(cg.LAST_LAB)]:
             with self.subTest(text=text):
-                value, printed = quietly(cg.parse_lab, [text])
+                target = quietly(cg.parse_target, [text])[0]
+                number = int(text)
+                self.assertEqual(target.name, messages.LAB_NAME.format(number=number))
+                self.assertEqual(target.module, f"labs.lab{number:02d}")
+                self.assertEqual(target.report, f"lab-{number:02d}-report.txt")
+                self.assertEqual(target.command, f"cg {number}")
+                self.assertTrue(target.upload)
+
+    def test_an_exam_name_in_any_case(self):
+        for name in cg.EXAMS:
+            for text in [name, name.upper(), name.title()]:
+                with self.subTest(text=text):
+                    self.assertIs(quietly(cg.parse_target, [text])[0], cg.EXAMS[name])
+
+    def test_each_exam_has_its_own_check_file_report_and_command(self):
+        self.assertEqual(
+            {name: (target.module, target.report, target.command) for name, target in cg.EXAMS.items()},
+            {
+                "midterm": ("labs.midterm", "midterm-report.txt", "cg midterm"),
+                "practice": ("labs.practice", "practice-report.txt", "cg practice"),
+            },
+        )
+        self.assertEqual(cg.EXAMS["midterm"].name, messages.MIDTERM_NAME)
+        self.assertEqual(cg.EXAMS["practice"].name, messages.PRACTICE_NAME)
+
+    def test_only_the_midterm_uploads(self):
+        self.assertTrue(cg.EXAMS["midterm"].upload)
+        self.assertFalse(cg.EXAMS["practice"].upload)
+
+    def test_no_argument_prints_usage(self):
+        value, printed = quietly(cg.parse_target, [])
+        self.assertIsNone(value)
+        self.assertIn(messages.USAGE.format(names="midterm, practice"), printed)
+
+    def test_the_help_names_the_exams(self):
+        value, printed = quietly(cg.parse_target, ["nine"])
+        self.assertIsNone(value)
+        self.assertIn("midterm", printed)
+        self.assertIn("practice", printed)
+
+    def test_an_argument_cg_does_not_know(self):
+        names = ", ".join(cg.EXAMS)
+        for text in ["0", str(cg.LAST_LAB + 1), "one", "-1", "final", "midterm2"]:
+            with self.subTest(text=text):
+                value, printed = quietly(cg.parse_target, [text])
                 self.assertIsNone(value)
-                self.assertIn(messages.NOT_A_LAB.format(text=text, last=cg.LAST_LAB), printed)
+                self.assertIn(messages.NOT_A_LAB.format(text=text, last=cg.LAST_LAB, names=names), printed)
+                self.assertIn(messages.USAGE.format(names=names), printed)
+
+    def test_two_arguments_print_usage(self):
+        value, printed = quietly(cg.parse_target, ["1", "2"])
+        self.assertIsNone(value)
+        self.assertIn(messages.USAGE.format(names="midterm, practice"), printed)
 
 
-class LoadLabTest(unittest.TestCase):
+class LoadCheckFileTest(unittest.TestCase):
     def test_a_missing_check_file_is_none(self):
-        self.assertIsNone(cg.load_lab(99))
+        self.assertIsNone(cg.load_check_file("labs.lab99"))
 
     def test_every_check_file_loads_with_criteria(self):
-        paths = list((cg.REPO / "cloudgrader" / "labs").glob("lab*.py"))
-        self.assertGreater(len(paths), 0, "the search found no check files, so it is not working")
-        for path in paths:
-            with self.subTest(file=path.name):
-                check_file = cg.load_lab(int(path.stem.removeprefix("lab")))
+        labs = [path.stem for path in (cg.REPO / "cloudgrader" / "labs").glob("lab*.py")]
+        self.assertGreater(len(labs), 0, "the search found no check files, so it is not working")
+        names = [f"labs.{stem}" for stem in labs] + [target.module for target in cg.EXAMS.values()]
+        self.assertIn("labs.midterm", names)
+        self.assertIn("labs.practice", names)
+        for name in names:
+            with self.subTest(file=name):
+                check_file = cg.load_check_file(name)
                 self.assertTrue(check_file.TICKETS)
                 self.assertGreater(len(cg.criteria(check_file)), 0)
 
@@ -167,7 +212,7 @@ class ScreenTest(unittest.TestCase):
         rule = " " + cg.RULE
         score = messages.SCORE.format(score="7.5", bar="[███████▌  ]", met=3, graded=4)
         expected = "\n".join([
-            " " + messages.TITLE.format(version=VERSION, lab=1, tickets="EXAMPLE"),
+            " " + messages.TITLE.format(version=VERSION, name="Lab 1", tickets="EXAMPLE"),
             " " + messages.ACCOUNT_LINE.format(account="123456789012", time="2020-01-01 00:00 UTC"),
             rule,
             "  PASS  The first example works.",
@@ -294,7 +339,7 @@ class MainTest(unittest.TestCase):
         self.replace("REPORTS", Path(self.reports.name))
         self.replace("check_version", lambda repo: "current")
         self.replace("version", lambda repo: VERSION)
-        self.replace("load_lab", lambda lab: CHECK_FILE)
+        self.replace("load_check_file", lambda name: CHECK_FILE)
         self.replace("Aws", lambda: self.stubbed.aws)
 
     def replace(self, name, stand_in):
@@ -316,6 +361,7 @@ class MainTest(unittest.TestCase):
         self.stubbed.check_all_used()
         self.assertEqual(code, 0)
         self.assertEqual(printed.count("  PASS  "), 2)
+        self.assertIn(messages.TITLE.format(version=VERSION, name="Lab 1", tickets="EXAMPLE"), printed)
         self.assertIn(messages.SAVED.format(path="~/lab-reports/lab-01-report.txt"), printed)
         self.assertNotIn(messages.SEE_REPORT, printed)
         report = (Path(self.reports.name) / "lab-01-report.txt").read_text(encoding="utf-8")
@@ -329,6 +375,45 @@ class MainTest(unittest.TestCase):
         self.assertEqual(printed.count("  PASS  "), 1)
         self.assertEqual(printed.count("  FAIL  "), 1)
         self.assertIn("  " + messages.SEE_REPORT, printed)
+
+    def run_exam(self, text):
+        """Run cg on an exam name that grades the made-up check file. Returns what it printed."""
+        self.answer(groups=[{"GroupId": "sg-example"}])
+        code, printed = quietly(cg.main, [text])
+        self.stubbed.check_all_used()
+        self.assertEqual(code, 0)
+        return printed
+
+    def read_report(self, name):
+        return (Path(self.reports.name) / name).read_text(encoding="utf-8")
+
+    def test_the_midterm_has_its_own_title_report_and_upload_line(self):
+        printed = self.run_exam("midterm")
+        self.assertIn(messages.TITLE.format(version=VERSION, name=messages.MIDTERM_NAME, tickets="EXAMPLE"), printed)
+        self.assertIn(messages.SAVED.format(path="~/lab-reports/midterm-report.txt"), printed)
+        self.assertIn("Upload it to Blackboard.", printed)
+        self.assertIn("\n  cg midterm\n", self.read_report("midterm-report.txt"))
+        self.assertEqual(os.listdir(self.reports.name), ["midterm-report.txt"])
+
+    def test_the_practice_has_its_own_title_report_and_no_upload_line(self):
+        printed = self.run_exam("practice")
+        self.assertIn(
+            messages.TITLE.format(version=VERSION, name=messages.PRACTICE_NAME, tickets="EXAMPLE"), printed)
+        self.assertIn(messages.SAVED_NO_UPLOAD.format(path="~/lab-reports/practice-report.txt"), printed)
+        self.assertNotIn("Blackboard", printed)
+        self.assertIn("\n  cg practice\n", self.read_report("practice-report.txt"))
+        self.assertEqual(os.listdir(self.reports.name), ["practice-report.txt"])
+
+    def test_an_exam_name_in_capitals_runs_the_exam(self):
+        printed = self.run_exam("MIDTERM")
+        self.assertIn(messages.MIDTERM_NAME, printed)
+
+    def test_every_lab_still_uploads_and_reruns_with_its_number(self):
+        self.answer(groups=[{"GroupId": "sg-example"}])
+        printed = quietly(cg.main, ["07"])[1]
+        self.assertIn("Lab 7", printed)
+        self.assertIn(messages.SAVED.format(path="~/lab-reports/lab-07-report.txt"), printed)
+        self.assertIn("\n  cg 7\n", self.read_report("lab-07-report.txt"))
 
     def test_an_old_copy_grades_nothing(self):
         self.replace("check_version", lambda repo: "behind")
@@ -345,10 +430,10 @@ class MainTest(unittest.TestCase):
         self.assertEqual(self.stubbed.aws.calls, [])
 
     def test_a_lab_without_a_check_file(self):
-        self.replace("load_lab", lambda lab: None)
+        self.replace("load_check_file", lambda name: None)
         code, printed = quietly(cg.main, ["1"])
         self.assertEqual(code, 1)
-        self.assertIn(messages.NO_CHECK_FILE.format(lab=1), printed)
+        self.assertIn(messages.NO_CHECK_FILE.format(name="Lab 1"), printed)
 
     def test_no_account_grades_nothing(self):
         self.stubbed.refuse("sts", "get_caller_identity", code="ExpiredToken")

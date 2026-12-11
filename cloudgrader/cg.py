@@ -1,8 +1,9 @@
-"""cg: grade a lab build against its ticket's acceptance criteria.
+"""cg: grade a lab or exam build against its acceptance criteria.
 
 Run it in AWS CloudShell with the lab number:  cg 3
+For an exam, give its name instead:  cg midterm
 
-It checks that this copy is up to date, runs the lab's check file,
+It checks that this copy is up to date, runs the check file,
 prints PASS or FAIL for each criterion and the score, and saves a report
 in ~/lab-reports/. It only reads the AWS account.
 """
@@ -32,6 +33,25 @@ RESET = "\033[0m"
 
 
 @dataclass
+class Target:
+    """What one run of cg grades: a lab or an exam."""
+
+    name: str  # how the screen and the report call it, such as "Lab 3"
+    module: str  # its check file, such as "labs.lab03"
+    report: str  # the file name of its report
+    command: str  # what to type to run it again
+    upload: bool = True  # True when the report goes to Blackboard
+
+
+# The exams, by the name typed after cg. To add one, add a line here.
+EXAMS = {
+    "midterm": Target(messages.MIDTERM_NAME, "labs.midterm", "midterm-report.txt", "cg midterm"),
+    "practice": Target(
+        messages.PRACTICE_NAME, "labs.practice", "practice-report.txt", "cg practice", upload=False),
+}
+
+
+@dataclass
 class Result:
     """One criterion's outcome."""
 
@@ -45,8 +65,8 @@ def main(args):
     """Run cg. Returns the exit code."""
     use_utf8_output()
 
-    lab = parse_lab(args)
-    if lab is None:
+    target = parse_target(args)
+    if target is None:
         return 2
 
     status = check_version(REPO)
@@ -60,9 +80,9 @@ def main(args):
         print(messages.TRY_AGAIN)
         return 1
 
-    check_file = load_lab(lab)
+    check_file = load_check_file(target.module)
     if check_file is None:
-        print(messages.NO_CHECK_FILE.format(lab=lab))
+        print(messages.NO_CHECK_FILE.format(name=target.name))
         return 1
 
     aws = Aws()
@@ -76,7 +96,8 @@ def main(args):
     results = [run_criterion(check, aws) for check in criteria(check_file)]
     run = {
         "version": version(REPO),
-        "lab": lab,
+        "name": target.name,
+        "command": target.command,
         "tickets": check_file.TICKETS,
         "account": identity["Account"],
         "arn": identity["Arn"],
@@ -87,13 +108,14 @@ def main(args):
     print(screen(run, results, color=use_color()))
     if any(result.note for result in results):
         print("  " + messages.SEE_REPORT)
-    path = REPORTS / f"lab-{lab:02d}-report.txt"
+    path = REPORTS / target.report
     try:
         save_report(path, report(run, results, aws.calls))
     except OSError as error:
         print("  " + messages.CANNOT_SAVE.format(error=error))
         return 1
-    print("  " + messages.SAVED.format(path=f"~/lab-reports/{path.name}"))
+    saved = messages.SAVED if target.upload else messages.SAVED_NO_UPLOAD
+    print("  " + saved.format(path=f"~/lab-reports/{path.name}"))
     return 0
 
 
@@ -108,22 +130,37 @@ def use_utf8_output():
         pass
 
 
-def parse_lab(args):
-    """Return the lab number from the command line, or None after printing help."""
+def parse_target(args):
+    """Return what to grade from the command line, or None after printing help.
+
+    The argument is a lab number or the name of an exam, in any case.
+    """
+    names = ", ".join(EXAMS)
     if len(args) != 1:
-        print(messages.USAGE)
+        print(messages.USAGE.format(names=names))
         return None
     text = args[0]
+    if text.lower() in EXAMS:
+        return EXAMS[text.lower()]
     if not text.isdigit() or not 1 <= int(text) <= LAST_LAB:
-        print(messages.NOT_A_LAB.format(text=text, last=LAST_LAB))
-        print(messages.USAGE)
+        print(messages.NOT_A_LAB.format(text=text, last=LAST_LAB, names=names))
+        print(messages.USAGE.format(names=names))
         return None
-    return int(text)
+    return lab_target(int(text))
 
 
-def load_lab(lab):
-    """Import the lab's check file, such as labs/lab03.py. None if there is none."""
-    name = f"labs.lab{lab:02d}"
+def lab_target(lab):
+    """Return what to grade for a lab number."""
+    return Target(
+        name=messages.LAB_NAME.format(number=lab),
+        module=f"labs.lab{lab:02d}",
+        report=f"lab-{lab:02d}-report.txt",
+        command=f"cg {lab}",
+    )
+
+
+def load_check_file(name):
+    """Import a check file by its module name, such as labs.lab03. None if there is none."""
     try:
         return importlib.import_module(name)
     except ModuleNotFoundError as error:
@@ -260,7 +297,7 @@ def screen(run, results, color=False):
     graded = [result for result in results if result.passed is not None]
     others = [result for result in results if result.passed is None]
     lines = [
-        " " + messages.TITLE.format(version=run["version"], lab=run["lab"], tickets=run["tickets"]),
+        " " + messages.TITLE.format(version=run["version"], name=run["name"], tickets=run["tickets"]),
         " " + messages.ACCOUNT_LINE.format(account=run["account"], time=run["time"]),
         " " + RULE,
     ]
@@ -301,7 +338,7 @@ def report(run, results, calls):
         messages.RUN_OFTEN,
         messages.RUN_AGAIN,
         "  " + messages.PULL_COMMAND,
-        f"  cg {run['lab']}",
+        "  " + run["command"],
     ]
 
     notes = [result for result in results if result.note]
