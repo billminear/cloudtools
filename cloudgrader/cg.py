@@ -38,6 +38,7 @@ class Result:
     text: str
     passed: bool | None  # None when the instructor checks it, not cg
     note: str = None  # why it failed, when cg knows
+    need: str = None  # the need it belongs to, when the check file groups its criteria
 
 
 def main(args):
@@ -80,6 +81,7 @@ def main(args):
         "account": identity["Account"],
         "arn": identity["Arn"],
         "time": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        "remarks": aws.remarks,
     }
 
     print(screen(run, results, color=use_color()))
@@ -184,28 +186,54 @@ def criteria(check_file):
 
 def run_criterion(check, aws):
     """Run one criterion's check. Any error makes it FAIL, with a note for the report."""
+    result = Result(check.criterion, False, need=getattr(check, "need", None))
     if getattr(check, "instructor", False):
-        return Result(check.criterion, None)
+        result.passed = None
+        return result
     try:
-        return Result(check.criterion, bool(check(aws)))
+        result.passed = bool(check(aws))
     except Problem as problem:
-        return Result(check.criterion, False, str(problem))
+        result.note = str(problem)
     except AwsError:
-        return Result(check.criterion, False, messages.AWS_ERROR)
+        result.note = messages.AWS_ERROR
     except Exception as error:  # a bug in cg must not hide the other criteria
-        return Result(check.criterion, False, messages.CG_ERROR.format(error=repr(error)))
+        result.note = messages.CG_ERROR.format(error=repr(error))
+    return result
 
 
-def score(results):
-    """Return 10 x met / graded, rounded half up to one decimal place."""
+def by_need(results):
+    """Group the results by need, in the order they ran. With no needs, they are all one group."""
+    groups = {}
+    for result in results:
+        groups.setdefault(result.need, []).append(result)
+    return groups
+
+
+def points(results, most=10):
+    """Return most x met / graded, rounded half up to one decimal place."""
     met = sum(result.passed for result in results)
-    tenths = Fraction(100 * met, len(results))  # the score in tenths of a point
+    tenths = Fraction(10 * met, len(results)) * Fraction(most)  # the points in tenths
     return int(tenths + Fraction(1, 2)) / 10
 
 
-def score_bar(points):
+def score(results):
+    """Return the score out of 10. Each need is worth the same.
+
+    It adds up the points shown for each need, so the two always agree.
+    """
+    groups = by_need(results)
+    total = sum(points(group, need_points(groups)) for group in groups.values())
+    return round(total, 1)  # adding decimals can leave a tiny error
+
+
+def need_points(groups):
+    """Return the points each need is worth."""
+    return 10 / len(groups)
+
+
+def score_bar(score_of_10):
     """Draw the score as a bar of 10 cells, one cell per point."""
-    eighths = round(points * 8)
+    eighths = round(score_of_10 * 8)
     full, part = divmod(eighths, 8)
     bar = "█" * full + PARTIAL_BLOCKS[part]
     return "[" + bar.ljust(10) + "]"
@@ -236,8 +264,16 @@ def screen(run, results, color=False):
         " " + messages.ACCOUNT_LINE.format(account=run["account"], time=run["time"]),
         " " + RULE,
     ]
-    lines += [result_line(result, color) for result in graded]
-    lines.append(" " + RULE)
+    groups = by_need(graded)
+    for need, group in groups.items():
+        if need:
+            most = need_points(groups)
+            lines.append("  " + messages.NEED.format(need=need, points=points(group, most), most=most))
+        lines += [result_line(result, color) for result in group]
+        lines.append(" " + RULE)
+    if run["remarks"]:
+        lines += [f"  {messages.REMARK}  {text}" for text in run["remarks"]]
+        lines.append(" " + RULE)
     if others:
         lines.append("  " + messages.BY_INSTRUCTOR)
         lines += ["        " + result.text for result in others]
@@ -251,8 +287,8 @@ def score_line(graded, others):
     met = sum(result.passed for result in graded)
     if others:
         return messages.SCORE_LATER.format(met=met, graded=len(graded), others=len(others))
-    points = score(graded)
-    return messages.SCORE.format(score=f"{points:.1f}", bar=score_bar(points), met=met, graded=len(graded))
+    total = score(graded)
+    return messages.SCORE.format(score=f"{total:.1f}", bar=score_bar(total), met=met, graded=len(graded))
 
 
 def report(run, results, calls):
