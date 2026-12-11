@@ -1,8 +1,7 @@
-"""Tests the two midterm check files share.
+"""Tests that more than one check file shares.
 
-midterm.py and practice.py hold the same eight criteria with different names,
-so test_midterm.py and test_practice.py each run every test here against
-their own check file. A test never writes a tag, a name, or a page's text.
+Each test file that uses them runs every test here against its own check
+file. A test never writes a tag, a name, or a page's text.
 It reads them from the check file.
 
 Every AWS answer and web page here is made up.

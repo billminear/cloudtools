@@ -1,9 +1,4 @@
-"""What the two midterm check files share.
-
-The Midterm Skills Exam and the Midterm Practice Scenario ask for the same
-build from different sheets: a security group, a web server on EC2, and an S3
-bucket. Each check file holds its sheet's names and its criteria. The lookups
-and the longer checks are here, so neither file repeats the other.
+"""Lookups and checks that more than one check file uses.
 
 This file holds no criteria, so cg never grades it.
 """
@@ -19,11 +14,10 @@ SSH_PORT = 22
 
 @dataclass
 class Build:
-    """What one sheet says to build, and how to find each piece of it.
+    """The tag and names a check file looks for, and how to find each resource.
 
-    cg finds each piece by its tag. A piece that has no tag is found by the
-    name the sheet gives. A piece cg finds whose name differs from the sheet
-    costs nothing, so cg only says so in a remark.
+    cg finds each resource by its tag. One that has no tag is found by its
+    name. When the name differs, cg adds a remark.
     """
 
     tag: tuple  # such as ("team", "training")

@@ -1,10 +1,7 @@
 """Midterm Skills Exam (CLOUD-M1, CLOUD-M2).
 
-Each criterion's text matches the two tickets word for word. When the tickets
+Each criterion's text matches the tickets word for word. When the tickets
 change, this file changes in the same pass.
-
-The tickets give the names and the tag team = training. exam_build.py holds
-how cg finds each piece of the build.
 """
 
 from aws import criterion

@@ -1,4 +1,4 @@
-"""Tests for labs/practice.py, with the tests it shares with the other midterm check file."""
+"""Tests for labs/practice.py, with the shared tests in exam_cases.py."""
 
 import unittest
 
