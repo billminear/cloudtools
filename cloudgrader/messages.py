@@ -24,6 +24,7 @@ START_SESSION = "Start your lab session, then run cg in AWS CloudShell."
 # The screen and the top of the report
 LAB_NAME = "Lab {number}"
 MIDTERM_NAME = "Midterm Skills Exam"
+FINAL_NAME = "Final Skills Exam"
 PRACTICE_NAME = "Midterm Practice Scenario"
 TITLE = "cloudgrader {version} · {name} · {tickets}"
 ACCOUNT_LINE = "Account {account} · {time}"
