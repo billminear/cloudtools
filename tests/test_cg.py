@@ -14,6 +14,7 @@ from helpers import IDENTITY, StubbedAws  # first: it sets the import path
 import aws
 import cg
 import messages
+from labs import lab04, midterm
 
 VERSION = "2020.01.01 (abc1234)"
 
@@ -50,7 +51,14 @@ def instance_runs(aws_object):
     return aws_object.instance(tag=("color", "blue"))["State"]["Name"] == "running"
 
 
+@aws.criterion("The example bonus works.", bonus=True)
+def bonus_works(aws_object):
+    return True
+
+
 CHECK_FILE = SimpleNamespace(TICKETS="EXAMPLE", first=group_exists, second=instance_runs)
+BONUS_CHECK_FILE = SimpleNamespace(
+    TICKETS="EXAMPLE", BONUS_POINTS=0.5, first=group_exists, second=instance_runs, extra=bonus_works)
 
 
 def results(met, graded):
@@ -206,6 +214,12 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual(cg.points(sample[:2], most=2.5), 1.3)
         self.assertEqual(cg.score(sample), 5.2)
 
+    def test_bonus_points(self):
+        cases = [(0, 2, 0.0), (1, 2, 0.5), (2, 2, 1.0), (3, 4, 1.5)]
+        for met, count, expected in cases:
+            with self.subTest(met=met, count=count):
+                self.assertEqual(cg.bonus_points(results(met, count), 0.5), expected)
+
     def test_score_bar(self):
         self.assertEqual(cg.score_bar(7.5), "[███████▌  ]")
         self.assertEqual(cg.score_bar(10.0), "[██████████]")
@@ -265,6 +279,75 @@ class ScreenTest(unittest.TestCase):
         ]
         self.assertEqual(cg.screen(RUN, sample).split("\n")[2:], expected)
 
+    def test_bonus_criteria_are_listed_after_the_main_ones_and_apart_from_the_score(self):
+        rule = " " + cg.RULE
+        run = dict(RUN, bonus_points=0.5)
+        sample = SAMPLE_RESULTS + [
+            cg.Result("The first bonus works.", True, bonus=True),
+            cg.Result("The second bonus works.", False, "A note.", bonus=True),
+        ]
+        score = messages.SCORE.format(score="7.5", bar="[███████▌  ]", met=3, graded=4)
+        expected = [
+            rule,
+            "  PASS  The first example works.",
+            "  PASS  The second example works.",
+            "  FAIL  The third example works.",
+            "  PASS  The fourth example works.",
+            rule,
+            "  " + messages.BONUS_HEADING,
+            "  PASS  The first bonus works.",
+            "  FAIL  The second bonus works.",
+            rule,
+            "  " + score,
+            "  " + messages.BONUS.format(points=0.5, met=1, count=2),
+            "  " + messages.TOTAL.format(total=8.0),
+        ]
+        self.assertEqual(cg.screen(run, sample).split("\n")[2:], expected)
+        self.assertEqual(expected[-2], "  Bonus +0.5   1 of 2 bonus criteria met")
+
+    def test_the_bonus_line_follows_the_score_line_when_the_instructor_checks_criteria(self):
+        run = dict(RUN, bonus_points=0.5)
+        sample = [SAMPLE_RESULTS[0], cg.Result("The fifth example works.", None), cg.Result("A bonus.", True, bonus=True)]
+        lines = cg.screen(run, sample).split("\n")
+        self.assertEqual(lines[-2], "  " + messages.SCORE_LATER.format(met=1, graded=1, others=1))
+        self.assertEqual(lines[-1], "  " + messages.BONUS.format(points=0.5, met=1, count=1))
+
+    def test_bonus_results_are_in_the_report_and_never_in_the_base_score(self):
+        run = dict(RUN, bonus_points=0.5)
+        sample = [cg.Result("The first example works.", True), cg.Result("A bonus.", False, "A note.", bonus=True)]
+        text = cg.report(run, sample, [])
+        self.assertIn("\n  " + messages.BONUS_HEADING + "\n  FAIL  A bonus.\n", text)
+        self.assertIn("  " + messages.SCORE.format(score="10.0", bar="[██████████]", met=1, graded=1) + "\n", text)
+        self.assertIn("  " + messages.BONUS.format(points=0.0, met=0, count=1) + "\n", text)
+        self.assertIn("        A note.\n", text)  # a bonus FAIL gets its note too
+
+    def check_without_bonus_is_unchanged(self, check_file, name):
+        """Grade every criterion of a check file as met, and compare with the layout before bonus existed."""
+        checks = cg.criteria(check_file)
+        self.assertFalse(any(check.bonus for check in checks))
+        self.assertFalse(hasattr(check_file, "BONUS_POINTS"))
+        sample = [cg.Result(check.criterion, True, need=check.need, bonus=check.bonus) for check in checks]
+        run = dict(RUN, name=name, tickets=check_file.TICKETS)
+        rule = " " + cg.RULE
+        expected = "\n".join([
+            " " + messages.TITLE.format(version=VERSION, name=name, tickets=check_file.TICKETS),
+            " " + messages.ACCOUNT_LINE.format(account="123456789012", time="2020-01-01 00:00 UTC"),
+            rule,
+            *[f"  PASS  {check.criterion}" for check in checks],
+            rule,
+            "  " + messages.SCORE.format(score="10.0", bar="[██████████]", met=len(checks), graded=len(checks)),
+        ])
+        self.assertEqual(cg.screen(run, sample), expected)
+        text = cg.report(run, sample, [])
+        self.assertTrue(text.startswith(expected + "\n\n" + messages.CALLER_LINE.format(arn=RUN["arn"])))
+        self.assertNotIn("Bonus", text)
+
+    def test_a_lab_without_bonus_criteria_is_unchanged(self):
+        self.check_without_bonus_is_unchanged(lab04, "Lab 4")
+
+    def test_the_midterm_without_bonus_criteria_is_unchanged(self):
+        self.check_without_bonus_is_unchanged(midterm, messages.MIDTERM_NAME)
+
     def test_remarks_are_listed_and_cost_nothing(self):
         run = dict(RUN, remarks=["A remark."])
         score = messages.SCORE.format(score="10.0", bar="[██████████]", met=1, graded=1)
@@ -315,6 +398,21 @@ class RunCriterionTest(unittest.TestCase):
 
         result = cg.run_criterion(check, None)
         self.assertEqual((result.passed, result.note), (None, None))
+
+    def test_a_bonus_criterion_is_marked(self):
+        @aws.criterion("A criterion.", bonus=True)
+        def check(aws_object):
+            return True
+
+        self.assertTrue(cg.run_criterion(check, None).bonus)
+
+    def test_a_criterion_is_not_a_bonus_by_default(self):
+        @aws.criterion("A criterion.")
+        def check(aws_object):
+            return True
+
+        self.assertFalse(check.bonus)
+        self.assertFalse(cg.run_criterion(check, None).bonus)
 
     def test_the_need_is_kept(self):
         @aws.criterion("A criterion.", need="One")
@@ -371,6 +469,24 @@ class MainTest(unittest.TestCase):
         self.assertNotIn(messages.SEE_REPORT, printed)
         report = (Path(self.reports.name) / "lab-01-report.txt").read_text(encoding="utf-8")
         self.assertIn("[3] aws ec2 describe-instances", report)
+
+    def test_a_check_file_with_bonus_criteria_shows_its_bonus_line(self):
+        self.replace("load_check_file", lambda name: BONUS_CHECK_FILE)
+        self.answer(groups=[{"GroupId": "sg-example"}])
+        code, printed = quietly(cg.main, ["1"])
+        self.stubbed.check_all_used()
+        self.assertEqual(code, 0)
+        self.assertEqual(printed.count("  PASS  "), 3)
+        self.assertIn("  " + messages.BONUS_HEADING + "\n  PASS  The example bonus works.\n", printed)
+        self.assertIn("  " + messages.BONUS.format(points=0.5, met=1, count=1) + "\n", printed)
+        report = (Path(self.reports.name) / "lab-01-report.txt").read_text(encoding="utf-8")
+        self.assertIn("  " + messages.BONUS.format(points=0.5, met=1, count=1) + "\n", report)
+
+    def test_a_check_file_without_bonus_criteria_shows_no_bonus_line(self):
+        self.answer(groups=[{"GroupId": "sg-example"}])
+        printed = quietly(cg.main, ["1"])[1]
+        self.assertNotIn("Bonus", printed)
+        self.assertNotIn(messages.BONUS_HEADING, printed)
 
     def test_a_fail_with_a_note_points_to_the_report(self):
         self.answer(groups=[])

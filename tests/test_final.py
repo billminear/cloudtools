@@ -13,6 +13,17 @@ import cg
 import messages
 from labs import final
 
+RUN = {
+    "version": "2020.01.01 (abc1234)",
+    "name": messages.FINAL_NAME,
+    "command": "cg final",
+    "tickets": final.TICKETS,
+    "account": "123456789012",
+    "arn": "arn:aws:iam::123456789012:user/example",
+    "time": "2020-01-01 00:00 UTC",
+    "remarks": [],
+}
+
 VPC = "vpc-example"
 OTHER_VPC = "vpc-other"
 PUBLIC_SUBNET = "subnet-public"
@@ -26,6 +37,11 @@ ADDRESS = "203.0.113.10"  # an address reserved for examples
 KEY, VALUE = final.TAG
 TAG = {"Key": KEY, "Value": VALUE}
 WRONG_TAG = {"Key": KEY, "Value": "example"}
+
+ROOT_DEVICE = "/dev/xvda"
+ROOT_VOLUME = "vol-root"
+EXTRA_DEVICE = "/dev/sdf"
+EXTRA_VOLUME = "vol-extra"
 
 ANYWHERE = {"IpRanges": [{"CidrIp": "0.0.0.0/0"}]}
 ONE_RANGE = {"IpRanges": [{"CidrIp": "203.0.113.0/24"}]}  # a range reserved for examples
@@ -64,6 +80,11 @@ def remark(kind, resource, name):
     return messages.OTHER_NAME.format(kind=kind, resource=resource, name=name)
 
 
+def attached(device, volume):
+    """Make one of an EC2 instance's block device mappings."""
+    return {"DeviceName": device, "Ebs": {"VolumeId": volume}}
+
+
 def web_server(**changes):
     """Make the right web server, with any settings that differ. A setting of None is left out."""
     server = {
@@ -74,6 +95,8 @@ def web_server(**changes):
         "PublicIpAddress": ADDRESS,
         "SecurityGroups": [{"GroupId": WEB_GROUP}],
         "Tags": named(final.WEB_SERVER),
+        "RootDeviceName": ROOT_DEVICE,
+        "BlockDeviceMappings": [attached(ROOT_DEVICE, ROOT_VOLUME)],
     }
     return {name: value for name, value in dict(server, **changes).items() if value is not None}
 
@@ -165,6 +188,19 @@ class FinalTest(unittest.TestCase):
         answer = {"PublicAccessBlockConfiguration": dict(settings, **changes)}
         self.stubbed.answer("s3", "get_public_access_block", answer, {"Bucket": bucket})
 
+    def answer_versioning(self, bucket=BUCKET, **answer):
+        """Queue the bucket's Versioning answer. With no Status given, it was never turned on."""
+        self.stubbed.answer("s3", "get_bucket_versioning", answer, {"Bucket": bucket})
+
+    def answer_snapshots(self, volume=ROOT_VOLUME, *states):
+        """Queue the tagged snapshots of a volume, one for each state given."""
+        found = [{"SnapshotId": f"snap-{number}", "State": state} for number, state in enumerate(states)]
+        params = {
+            "OwnerIds": ["self"],
+            "Filters": [filter_for("volume-id", volume), filter_for(f"tag:{KEY}", VALUE)],
+        }
+        self.stubbed.answer("ec2", "describe_snapshots", {"Snapshots": found}, params)
+
     # Shared by the tests
 
     def fresh(self, case):
@@ -184,16 +220,79 @@ class FinalTest(unittest.TestCase):
 
     # The criteria
 
-    def test_there_are_thirteen_criteria_and_no_needs(self):
-        checks = cg.criteria(final)
-        self.assertEqual(len(checks), 13)
-        self.assertEqual([check.need for check in checks], [None] * 13)
+    def main_checks(self):
+        return [check for check in cg.criteria(final) if not check.bonus]
 
-    def test_every_criterion_counts_the_same(self):
-        checks = cg.criteria(final)
+    def bonus_checks(self):
+        return [check for check in cg.criteria(final) if check.bonus]
+
+    def test_there_are_thirteen_main_criteria_and_no_needs(self):
+        checks = self.main_checks()
+        self.assertEqual(len(checks), 13)
+        self.assertEqual([check.need for check in cg.criteria(final)], [None] * 15)
+
+    def test_every_main_criterion_counts_the_same(self):
+        checks = self.main_checks()
         results = [cg.Result(check.criterion, number < 6, need=check.need) for number, check in enumerate(checks)]
         self.assertEqual(list(cg.by_need(results)), [None])
         self.assertEqual(cg.score(results), 4.6)  # 6 of 13
+
+    def test_the_two_bonus_criteria_come_after_the_main_ones(self):
+        checks = cg.criteria(final)
+        self.assertEqual([check.bonus for check in checks], [False] * 13 + [True] * 2)
+        self.assertEqual(
+            [check.criterion for check in checks[13:]],
+            ["Bucket Versioning is on for the bucket.",
+             "A snapshot of the web server's volume carries the tag team = sales."])
+
+    def test_the_bonus_criteria_are_graded_and_never_left_to_the_instructor(self):
+        for check in self.bonus_checks():
+            with self.subTest(criterion=check.criterion):
+                self.assertFalse(check.instructor)
+
+    def test_the_tickets_include_the_bonus_ticket(self):
+        self.assertEqual(final.TICKETS, "CLOUD-F1, CLOUD-F2, CLOUD-F3")
+
+    # The score with the bonus, as cg prints it
+
+    def graded(self, met, bonus_met):
+        """Grade made-up results: this many main criteria met, and this many bonus criteria met."""
+        results = [
+            cg.Result(check.criterion, number < met, bonus=False) for number, check in enumerate(self.main_checks())]
+        results += [
+            cg.Result(check.criterion, number < bonus_met, bonus=True)
+            for number, check in enumerate(self.bonus_checks())]
+        return results
+
+    def total(self, met, bonus_met):
+        """Return the base score, the bonus points, the screen's last three lines, and the total."""
+        results = self.graded(met, bonus_met)
+        run = dict(RUN, bonus_points=final.BONUS_POINTS)
+        base = cg.score([result for result in results if not result.bonus])
+        bonus = cg.bonus_points([result for result in results if result.bonus], final.BONUS_POINTS)
+        return base, bonus, cg.screen(run, results).split("\n")[-3:], round(base + bonus, 1)
+
+    def test_all_thirteen_and_both_bonus_criteria_score_over_ten(self):
+        base, bonus, last_lines, total = self.total(13, 2)
+        self.assertEqual((base, bonus, total), (10.0, 1.0, 11.0))
+        self.assertEqual(last_lines[0], "  " + messages.SCORE.format(
+            score="10.0", bar=cg.score_bar(10.0), met=13, graded=13))
+        self.assertEqual(last_lines[1], "  " + messages.BONUS.format(points=1.0, met=2, count=2))
+        self.assertEqual(last_lines[2], "  " + messages.TOTAL.format(total=11.0))
+
+    def test_all_thirteen_and_no_bonus_criteria_score_ten(self):
+        base, bonus, last_lines, total = self.total(13, 0)
+        self.assertEqual((base, bonus, total), (10.0, 0.0, 10.0))
+        self.assertEqual(last_lines[1], "  " + messages.BONUS.format(points=0.0, met=0, count=2))
+        self.assertEqual(last_lines[2], "  " + messages.TOTAL.format(total=10.0))
+
+    def test_six_of_thirteen_and_one_bonus_criterion(self):
+        base, bonus, last_lines, total = self.total(6, 1)
+        self.assertEqual((base, bonus, total), (4.6, 0.5, 5.1))
+        self.assertEqual(last_lines[0], "  " + messages.SCORE.format(
+            score="4.6", bar=cg.score_bar(4.6), met=6, graded=13))
+        self.assertEqual(last_lines[1], "  " + messages.BONUS.format(points=0.5, met=1, count=2))
+        self.assertEqual(last_lines[2], "  " + messages.TOTAL.format(total=5.1))
 
     # find_server: telling the two servers apart
 
@@ -617,6 +716,75 @@ class FinalTest(unittest.TestCase):
         self.stubbed.refuse("s3", "get_public_access_block", code="AccessDenied")
         with self.assertRaises(aws.AwsError):
             self.check(final.bucket_is_private)
+
+    # bucket_has_versioning
+
+    def test_versioning_passes_when_enabled(self):
+        self.answer_buckets(BUCKET)
+        self.answer_versioning(Status="Enabled")
+        self.assertTrue(self.check(final.bucket_has_versioning))
+
+    def test_versioning_fails_when_suspended(self):
+        self.answer_buckets(BUCKET)
+        self.answer_versioning(Status="Suspended")
+        self.assert_problem(final.bucket_has_versioning, messages.VERSIONING_OFF, bucket=BUCKET)
+
+    def test_versioning_fails_when_never_set(self):
+        self.answer_buckets(BUCKET)
+        self.answer_versioning()
+        self.assert_problem(final.bucket_has_versioning, messages.VERSIONING_OFF, bucket=BUCKET)
+
+    def test_versioning_fails_without_a_bucket(self):
+        self.answer_buckets("example")
+        self.stubbed.refuse("s3", "get_bucket_tagging", code="NoSuchTagSet")
+        self.assert_problem(
+            final.bucket_has_versioning, messages.NO_BUCKET, start=final.BUCKET_START, key=KEY, value=VALUE)
+
+    # web_server_volume_has_snapshot
+
+    def test_snapshot_passes_when_found(self):
+        self.answer_servers()
+        self.answer_snapshots(ROOT_VOLUME, "completed")
+        self.assertTrue(self.check(final.web_server_volume_has_snapshot))
+
+    def test_snapshot_passes_when_pending(self):
+        self.answer_servers()
+        self.answer_snapshots(ROOT_VOLUME, "pending")
+        self.assertTrue(self.check(final.web_server_volume_has_snapshot))
+
+    def test_snapshot_passes_with_two(self):
+        self.answer_servers()
+        self.answer_snapshots(ROOT_VOLUME, "completed", "completed")
+        self.assertTrue(self.check(final.web_server_volume_has_snapshot))
+
+    def test_snapshot_fails_when_none_is_found(self):
+        self.answer_servers()
+        self.answer_snapshots(ROOT_VOLUME)
+        self.assert_problem(
+            final.web_server_volume_has_snapshot, messages.NO_TAGGED_SNAPSHOT, volume=ROOT_VOLUME, key=KEY, value=VALUE)
+
+    def test_snapshot_fails_when_it_errored(self):
+        self.answer_servers()
+        self.answer_snapshots(ROOT_VOLUME, "error")
+        self.assert_problem(
+            final.web_server_volume_has_snapshot, messages.NO_TAGGED_SNAPSHOT, volume=ROOT_VOLUME, key=KEY, value=VALUE)
+
+    def test_snapshot_is_of_the_root_volume_when_the_server_has_two(self):
+        mappings = [attached(EXTRA_DEVICE, EXTRA_VOLUME), attached(ROOT_DEVICE, ROOT_VOLUME)]
+        self.answer_servers(web_server(BlockDeviceMappings=mappings), database_host())
+        self.answer_snapshots(ROOT_VOLUME, "completed")  # the answer is queued for the root volume only
+        self.assertTrue(self.check(final.web_server_volume_has_snapshot))
+
+    def test_snapshot_of_the_other_volume_is_not_looked_for(self):
+        mappings = [attached(ROOT_DEVICE, ROOT_VOLUME), attached(EXTRA_DEVICE, EXTRA_VOLUME)]
+        self.answer_servers(web_server(BlockDeviceMappings=mappings), database_host())
+        self.answer_snapshots(ROOT_VOLUME)
+        self.assert_problem(
+            final.web_server_volume_has_snapshot, messages.NO_TAGGED_SNAPSHOT, volume=ROOT_VOLUME, key=KEY, value=VALUE)
+
+    def test_snapshot_fails_when_the_server_has_no_root_volume(self):
+        self.answer_servers(web_server(BlockDeviceMappings=[attached(EXTRA_DEVICE, EXTRA_VOLUME)]), database_host())
+        self.assert_problem(final.web_server_volume_has_snapshot, messages.NO_ROOT_VOLUME, instance="i-web")
 
     # The commands the report shows
 
