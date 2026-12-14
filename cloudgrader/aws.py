@@ -70,7 +70,7 @@ class Call:
     error: str = None
 
 
-def criterion(text, instructor=False, need=None):
+def criterion(text, instructor=False, need=None, bonus=False):
     """Mark a check function as one acceptance criterion.
 
     text is the criterion exactly as the ticket words it. The function takes
@@ -78,12 +78,15 @@ def criterion(text, instructor=False, need=None):
     instructor=True is for a criterion that no AWS call can show. cg lists it
     as checked by the instructor and never runs its function.
     need groups the criteria that show one need is met, as in need="The page".
+    bonus=True is for a criterion that earns extra points. cg grades it as it
+    does any other, but it is not part of the score out of 10.
     """
 
     def mark(function):
         function.criterion = text
         function.instructor = instructor
         function.need = need
+        function.bonus = bonus
         return function
 
     return mark
@@ -393,6 +396,13 @@ class Aws:
         # Without OwnerIds, AWS also looks through every public snapshot.
         response = self.call("ec2", "DescribeSnapshots", OwnerIds=["self"], Filters=[tag_filter(tag)])
         return only_one(response["Snapshots"], tag, messages.EBS_SNAPSHOT, messages.EBS_SNAPSHOTS)
+
+    def snapshots_of(self, volume_id, tag):
+        """Return every EBS snapshot of this EBS volume that has this tag."""
+        # Without OwnerIds, AWS also looks through every public snapshot.
+        volume_filter = {"Name": "volume-id", "Values": [volume_id]}
+        return self.call(
+            "ec2", "DescribeSnapshots", OwnerIds=["self"], Filters=[volume_filter, tag_filter(tag)])["Snapshots"]
 
     def volumes_from(self, snapshot_id):
         """Return every EBS volume made from this EBS snapshot."""

@@ -31,6 +31,9 @@ ACCOUNT_LINE = "Account {account} · {time}"
 PASS = "PASS"
 FAIL = "FAIL"
 SCORE = "Score {score} / 10   {bar}   {met} of {graded} criteria met"
+BONUS_HEADING = "Bonus criteria:"
+BONUS = "Bonus +{points:.1f}   {met} of {count} bonus criteria met"
+TOTAL = "Total {total:.1f}   the score plus the bonus"
 BY_INSTRUCTOR = "Checked by your instructor:"
 NEED = "{need} · {points:.1f} of {most:.1f} points"
 REMARK = "NOTE"
@@ -120,6 +123,8 @@ OTHER_NAT_GATEWAY = "The NAT gateway {nat_gateway} should read available and zon
 NOT_ONLY_DATABASE_RULE = "The database host should have only this inbound rule: TCP {port} from the web server's security group. Its security groups are shown under the calls cg made."
 NOT_ONLINE = "The EC2 instance {instance} is not online in Session Manager. A new EC2 instance can take a few minutes. Run cg again in a few minutes."
 NOT_BLOCKED = "Block Public Access is not fully on for the S3 bucket {bucket}."
+NO_ROOT_VOLUME = "The EC2 instance {instance} does not start from an EBS volume."
+NO_TAGGED_SNAPSHOT = "No EBS snapshot of the EBS volume {volume} has the tag {key} = {value}."
 NOT_TAGGED = "These do not have the tag {key} = {value}: {resources}."
 
 # Remarks, which cost nothing. They show on the screen and in the report.

@@ -1,7 +1,10 @@
-"""Final Skills Exam (CLOUD-F1, CLOUD-F2).
+"""Final Skills Exam (CLOUD-F1, CLOUD-F2, CLOUD-F3).
 
 Each criterion's text matches the tickets word for word. When the tickets
 change, this file changes in the same pass.
+
+The CLOUD-F3 criteria are a bonus. Each one met adds BONUS_POINTS to the
+score, and the score can pass 10.
 
 A resource is found by its tag or its name. One found with a different name
 gets a remark that costs nothing.
@@ -11,7 +14,8 @@ import messages
 from aws import Problem, criterion, has_tag, inbound_rules, is_named, nat_gateway_route, routes_to_internet, rule_text
 from labs import exam_build
 
-TICKETS = "CLOUD-F1, CLOUD-F2"
+TICKETS = "CLOUD-F1, CLOUD-F2, CLOUD-F3"
+BONUS_POINTS = 0.5  # what each bonus criterion met adds
 TAG = ("team", "sales")
 VPC = "sales-vpc"
 WEB_SERVER = "sales-web-01"
@@ -126,6 +130,25 @@ def bucket_is_private(aws):
     raise Problem(messages.NOT_BLOCKED.format(bucket=bucket))
 
 
+@criterion("Bucket Versioning is on for the bucket.", bonus=True)
+def bucket_has_versioning(aws):
+    bucket = find_bucket(aws)
+    if aws.versioning_is_on(bucket):
+        return True
+    raise Problem(messages.VERSIONING_OFF.format(bucket=bucket))
+
+
+@criterion("A snapshot of the web server's volume carries the tag team = sales.", bonus=True)
+def web_server_volume_has_snapshot(aws):
+    volume = root_volume(find_server(aws, WEB_SERVER))
+    snapshots = aws.snapshots_of(volume, TAG)
+    # A snapshot that is pending is on its way to completed. An errored one never gets there.
+    if any(snapshot["State"] in ("pending", "completed") for snapshot in snapshots):
+        return True
+    key, value = TAG
+    raise Problem(messages.NO_TAGGED_SNAPSHOT.format(volume=volume, key=key, value=value))
+
+
 # Lookups and checks the criteria share
 
 
@@ -174,6 +197,14 @@ def find_bucket(aws):
     if not bucket.startswith(BUCKET_START):
         exam_build.note_name(aws, messages.S3_BUCKET, bucket, BUCKET_NAME)
     return bucket
+
+
+def root_volume(server):
+    """Return the ID of the EBS volume that an EC2 instance starts from."""
+    for mapping in server.get("BlockDeviceMappings", []):
+        if mapping["DeviceName"] == server.get("RootDeviceName") and "Ebs" in mapping:
+            return mapping["Ebs"]["VolumeId"]
+    raise Problem(messages.NO_ROOT_VOLUME.format(instance=server["InstanceId"]))
 
 
 def in_vpc(aws, server):

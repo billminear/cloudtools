@@ -60,6 +60,7 @@ class Result:
     passed: bool | None  # None when the instructor checks it, not cg
     note: str = None  # why it failed, when cg knows
     need: str = None  # the need it belongs to, when the check file groups its criteria
+    bonus: bool = False  # True when it earns extra points and is not part of the score out of 10
 
 
 def main(args):
@@ -104,6 +105,7 @@ def main(args):
         "arn": identity["Arn"],
         "time": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         "remarks": aws.remarks,
+        "bonus_points": getattr(check_file, "BONUS_POINTS", 0),  # what each bonus criterion met adds
     }
 
     print(screen(run, results, color=use_color()))
@@ -224,7 +226,8 @@ def criteria(check_file):
 
 def run_criterion(check, aws):
     """Run one criterion's check. Any error makes it FAIL, with a note for the report."""
-    result = Result(check.criterion, False, need=getattr(check, "need", None))
+    result = Result(
+        check.criterion, False, need=getattr(check, "need", None), bonus=getattr(check, "bonus", False))
     if getattr(check, "instructor", False):
         result.passed = None
         return result
@@ -269,6 +272,11 @@ def need_points(groups):
     return 10 / len(groups)
 
 
+def bonus_points(results, each):
+    """Return the extra points the bonus criteria met earn, each worth the same."""
+    return round(sum(result.passed for result in results) * each, 1)
+
+
 def score_bar(score_of_10):
     """Draw the score as a bar of 10 cells, one cell per point."""
     eighths = round(score_of_10 * 8)
@@ -295,8 +303,10 @@ def result_line(result, color):
 
 def screen(run, results, color=False):
     """The lines cg prints, without the Saved line."""
-    graded = [result for result in results if result.passed is not None]
-    others = [result for result in results if result.passed is None]
+    main = [result for result in results if not result.bonus]
+    bonus = [result for result in results if result.bonus]
+    graded = [result for result in main if result.passed is not None]
+    others = [result for result in main if result.passed is None]
     lines = [
         " " + messages.TITLE.format(version=run["version"], name=run["name"], tickets=run["tickets"]),
         " " + messages.ACCOUNT_LINE.format(account=run["account"], time=run["time"]),
@@ -309,6 +319,10 @@ def screen(run, results, color=False):
             lines.append("  " + messages.NEED.format(need=need, points=points(group, most), most=most))
         lines += [result_line(result, color) for result in group]
         lines.append(" " + RULE)
+    if bonus:
+        lines.append("  " + messages.BONUS_HEADING)
+        lines += [result_line(result, color) for result in bonus]
+        lines.append(" " + RULE)
     if run["remarks"]:
         lines += [f"  {messages.REMARK}  {text}" for text in run["remarks"]]
         lines.append(" " + RULE)
@@ -317,6 +331,12 @@ def screen(run, results, color=False):
         lines += ["        " + result.text for result in others]
         lines.append(" " + RULE)
     lines.append("  " + score_line(graded, others))
+    if bonus:
+        earned = bonus_points(bonus, run.get("bonus_points", 0))
+        met = sum(result.passed for result in bonus)
+        lines.append("  " + messages.BONUS.format(points=earned, met=met, count=len(bonus)))
+        if not others:  # with criteria left for the instructor, there is no score to add to yet
+            lines.append("  " + messages.TOTAL.format(total=round(score(graded) + earned, 1)))
     return "\n".join(lines)
 
 
