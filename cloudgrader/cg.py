@@ -48,6 +48,7 @@ EXAMS = {
     "midterm": Target(messages.MIDTERM_NAME, "labs.midterm", "midterm-report.txt", "cg midterm"),
     "practice": Target(
         messages.PRACTICE_NAME, "labs.practice", "practice-report.txt", "cg practice", upload=False),
+    "final": Target(messages.FINAL_NAME, "labs.final", "final-report.txt", "cg final"),
 }
 
 

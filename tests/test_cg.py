@@ -90,29 +90,33 @@ class ParseTargetTest(unittest.TestCase):
             {
                 "midterm": ("labs.midterm", "midterm-report.txt", "cg midterm"),
                 "practice": ("labs.practice", "practice-report.txt", "cg practice"),
+                "final": ("labs.final", "final-report.txt", "cg final"),
             },
         )
         self.assertEqual(cg.EXAMS["midterm"].name, messages.MIDTERM_NAME)
         self.assertEqual(cg.EXAMS["practice"].name, messages.PRACTICE_NAME)
+        self.assertEqual(cg.EXAMS["final"].name, messages.FINAL_NAME)
 
-    def test_only_the_midterm_uploads(self):
+    def test_only_the_practice_does_not_upload(self):
         self.assertTrue(cg.EXAMS["midterm"].upload)
+        self.assertTrue(cg.EXAMS["final"].upload)
         self.assertFalse(cg.EXAMS["practice"].upload)
 
     def test_no_argument_prints_usage(self):
         value, printed = quietly(cg.parse_target, [])
         self.assertIsNone(value)
-        self.assertIn(messages.USAGE.format(names="midterm, practice"), printed)
+        self.assertIn(messages.USAGE.format(names="midterm, practice, final"), printed)
 
     def test_the_help_names_the_exams(self):
         value, printed = quietly(cg.parse_target, ["nine"])
         self.assertIsNone(value)
         self.assertIn("midterm", printed)
         self.assertIn("practice", printed)
+        self.assertIn("final", printed)
 
     def test_an_argument_cg_does_not_know(self):
         names = ", ".join(cg.EXAMS)
-        for text in ["0", str(cg.LAST_LAB + 1), "one", "-1", "final", "midterm2"]:
+        for text in ["0", str(cg.LAST_LAB + 1), "one", "-1", "finals", "midterm2"]:
             with self.subTest(text=text):
                 value, printed = quietly(cg.parse_target, [text])
                 self.assertIsNone(value)
@@ -122,7 +126,7 @@ class ParseTargetTest(unittest.TestCase):
     def test_two_arguments_print_usage(self):
         value, printed = quietly(cg.parse_target, ["1", "2"])
         self.assertIsNone(value)
-        self.assertIn(messages.USAGE.format(names="midterm, practice"), printed)
+        self.assertIn(messages.USAGE.format(names="midterm, practice, final"), printed)
 
 
 class LoadCheckFileTest(unittest.TestCase):
@@ -135,6 +139,7 @@ class LoadCheckFileTest(unittest.TestCase):
         names = [f"labs.{stem}" for stem in labs] + [target.module for target in cg.EXAMS.values()]
         self.assertIn("labs.midterm", names)
         self.assertIn("labs.practice", names)
+        self.assertIn("labs.final", names)
         for name in names:
             with self.subTest(file=name):
                 check_file = cg.load_check_file(name)
@@ -403,6 +408,13 @@ class MainTest(unittest.TestCase):
         self.assertNotIn("Blackboard", printed)
         self.assertIn("\n  cg practice\n", self.read_report("practice-report.txt"))
         self.assertEqual(os.listdir(self.reports.name), ["practice-report.txt"])
+
+    def test_the_final_has_its_own_title_report_and_upload_line(self):
+        printed = self.run_exam("final")
+        self.assertIn(messages.TITLE.format(version=VERSION, name=messages.FINAL_NAME, tickets="EXAMPLE"), printed)
+        self.assertIn(messages.SAVED.format(path="~/lab-reports/final-report.txt"), printed)
+        self.assertIn("\n  cg final\n", self.read_report("final-report.txt"))
+        self.assertEqual(os.listdir(self.reports.name), ["final-report.txt"])
 
     def test_an_exam_name_in_capitals_runs_the_exam(self):
         printed = self.run_exam("MIDTERM")
