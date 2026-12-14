@@ -12,7 +12,7 @@ TAG = ("team", "training")
 SECURITY_GROUP = "training-web-sg"
 WEB_SERVER = "training-web-01"
 BUCKET_START = "training-site-"
-BUCKET_NAME = "training-site-<initials>-<4 digits>"
+BUCKET_NAME = "training-site-<initials>-1234"
 PAGE_TEXT = "Class Registration"  # the heading of the page the web server gives
 WEBSITE_FILE = "schedule.html"  # the bucket's index document
 WEBSITE_TEXT = "Class Schedule"  # the heading of that file's page
@@ -25,12 +25,12 @@ def server_is_running(aws):
     return BUILD.find_server(aws)["State"]["Name"] == "running"
 
 
-@criterion("Anyone can reach the web server over HTTP from any address.")
+@criterion("The web server's security group allows HTTP from any address.")
 def http_from_anywhere(aws):
     return aws.allows(BUILD.find_group(aws), port=exam_build.HTTP_PORT, cidr="0.0.0.0/0")
 
 
-@criterion("Anyone can open the Class Registration page over HTTP at the web server's public address.")
+@criterion("Anyone can open the temporary Class Registration page over HTTP at the web server's public address.")
 def web_page_opens(aws):
     # cg loads the page from CloudShell, which is outside the web server's network.
     return aws.page_shows(aws.public_address(BUILD.find_server(aws)), PAGE_TEXT)
@@ -46,12 +46,12 @@ def connected_through_instance_connect(aws):
     return exam_build.connected_through_instance_connect(aws, BUILD.find_server(aws))
 
 
-@criterion("The Class Schedule page's file, schedule.html, is in the bucket.")
+@criterion("The temporary Class Schedule page's file, schedule.html, is in the bucket.")
 def file_is_in_bucket(aws):
     return aws.holds_file(BUILD.find_bucket(aws), WEBSITE_FILE)
 
 
-@criterion("Anyone can open the Class Schedule page from the bucket's website endpoint with no sign-in.")
+@criterion("Anyone can open the temporary Class Schedule page from the bucket's website endpoint with no sign-in.")
 def website_page_opens(aws):
     # cg loads the page without signing in to AWS, as any visitor does.
     return aws.page_shows(aws.website_host(BUILD.find_bucket(aws)), WEBSITE_TEXT)
