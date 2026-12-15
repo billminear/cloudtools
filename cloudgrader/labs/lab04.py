@@ -1,13 +1,13 @@
-"""Lab 4: Adding and Backing Up an EBS Volume (CLOUD-04).
+"""Lab 4: Adding and Backing Up an EBS Volume (CLOUD-40).
 
-Each criterion's text matches the CLOUD-04 ticket word for word.
+Each criterion's text matches the CLOUD-40 ticket word for word.
 When the ticket changes, this file changes in the same pass.
 """
 
 import messages
 from aws import Problem, criterion
 
-TICKETS = "CLOUD-04"
+TICKETS = "CLOUD-40"
 TAG = ("lab", "04")  # the test volume and its snapshot
 WEB_SERVER_TAG = ("lab", "03")  # the web server comes from Lab 3
 

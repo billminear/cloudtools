@@ -1,4 +1,4 @@
-"""Lab 12: Creating a Budget and Pricing a Stack (CLOUD-14, CLOUD-15).
+"""Lab 12: Creating a Budget and Pricing a Stack (CLOUD-120, CLOUD-121).
 
 Each criterion's text matches its ticket word for word.
 When a ticket changes, this file changes in the same pass.
@@ -7,7 +7,7 @@ When a ticket changes, this file changes in the same pass.
 import messages
 from aws import Problem, criterion
 
-TICKETS = "CLOUD-14, CLOUD-15"
+TICKETS = "CLOUD-120, CLOUD-121"
 TAG = ("lab", "12")
 BUDGET = "monthly-cost"
 AMOUNT = 5  # dollars a month
@@ -16,7 +16,7 @@ ACTUAL_THRESHOLD = 80  # percent of the budget
 FORECASTED_THRESHOLD = 100
 
 
-# CLOUD-14
+# CLOUD-120
 
 
 @criterion('The account has a monthly cost budget of $5 named "monthly-cost".')
@@ -53,7 +53,7 @@ def forecasted_spend_notifies(aws):
     return notifies_topic(aws, "FORECASTED", FORECASTED_THRESHOLD)
 
 
-# CLOUD-15. No AWS call can read the estimate or the notes file.
+# CLOUD-121. No AWS call can read the estimate or the notes file.
 
 
 @criterion(

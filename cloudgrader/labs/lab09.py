@@ -1,6 +1,6 @@
-"""Lab 9: Building a Custom VPC (CLOUD-09).
+"""Lab 9: Building a Custom VPC (CLOUD-90, CLOUD-91).
 
-Each criterion's text matches the CLOUD-09 ticket word for word.
+Each criterion's text matches the CLOUD-90 and CLOUD-91 tickets word for word.
 When the ticket changes, this file changes in the same pass.
 """
 
@@ -9,7 +9,7 @@ from ipaddress import ip_network
 import messages
 from aws import Problem, criterion, only_local_routes, routes_to_internet
 
-TICKETS = "CLOUD-09"
+TICKETS = "CLOUD-90, CLOUD-91"
 TAG = ("lab", "09")
 VPC_BLOCK = "10.20.0.0/16"
 SUBNET_COUNT = 3

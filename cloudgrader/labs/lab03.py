@@ -1,12 +1,12 @@
-"""Lab 3: Configuring a Security Group (CLOUD-03).
+"""Lab 3: Configuring a Security Group (CLOUD-30).
 
-Each criterion's text matches the CLOUD-03 ticket word for word.
+Each criterion's text matches the CLOUD-30 ticket word for word.
 When the ticket changes, this file changes in the same pass.
 """
 
 from aws import criterion
 
-TICKETS = "CLOUD-03"
+TICKETS = "CLOUD-30"
 TAG = ("lab", "03")
 
 

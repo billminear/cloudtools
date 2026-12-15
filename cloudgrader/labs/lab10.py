@@ -1,4 +1,4 @@
-"""Lab 10: Launching the Web Server and Adding a NAT Gateway (CLOUD-10, CLOUD-11).
+"""Lab 10: Launching the Web Server and Adding a NAT Gateway (CLOUD-100, CLOUD-101).
 
 Each criterion's text matches its ticket word for word.
 When a ticket changes, this file changes in the same pass.
@@ -7,7 +7,7 @@ When a ticket changes, this file changes in the same pass.
 import messages
 from aws import Problem, criterion, routes_to_nat
 
-TICKETS = "CLOUD-10, CLOUD-11"
+TICKETS = "CLOUD-100, CLOUD-101"
 TAG = ("lab", "10")  # both servers and the NAT gateway
 VPC_TAG = ("lab", "09")  # the VPC, its subnets, and its route tables come from Lab 9
 WEB_SERVER = "portal-web-02"
@@ -19,7 +19,7 @@ NAT_GATEWAY = "main-nat"
 PAGE_TEXT = "Support Portal"  # the heading of the support portal page
 
 
-# CLOUD-10
+# CLOUD-100
 
 
 @criterion("portal-web-02 runs in public-subnet-1 of main-vpc.")
@@ -34,7 +34,7 @@ def page_opens(aws):
     return aws.page_shows(aws.public_address(server), PAGE_TEXT)
 
 
-# CLOUD-11
+# CLOUD-101
 
 
 @criterion("nat-test-01 runs in private-subnet-1.")

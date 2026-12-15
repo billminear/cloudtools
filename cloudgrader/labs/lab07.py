@@ -1,13 +1,13 @@
-"""Lab 7: Backing Up and Restoring EC2 and S3 Data (CLOUD-07).
+"""Lab 7: Backing Up and Restoring EC2 and S3 Data (CLOUD-70).
 
-Each criterion's text matches the CLOUD-07 ticket word for word.
+Each criterion's text matches the CLOUD-70 ticket word for word.
 When the ticket changes, this file changes in the same pass.
 """
 
 import messages
 from aws import Problem, criterion
 
-TICKETS = "CLOUD-07"
+TICKETS = "CLOUD-70"
 TAG = ("lab", "07")  # the image and the server launched from it
 SNAPSHOT_TAG = ("lab", "04")  # the snapshot comes from Lab 4
 BUCKET_TAG = ("lab", "05")  # the bucket comes from Lab 5
@@ -16,7 +16,7 @@ PAGE_FILE = "index.html"
 PAGE_TEXT = "Page version 1"  # the footer of the original information page
 
 
-@criterion("A volume was created from the CLOUD-04 snapshot.")
+@criterion("A volume was created from the CLOUD-40 snapshot.")
 def volume_was_restored(aws):
     # The new EC2 instance's root volume has the lab tag too, so the tag
     # would find two volumes. The snapshot's ID finds the right one.

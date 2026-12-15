@@ -101,6 +101,18 @@ def web_server(**changes):
     return {name: value for name, value in dict(server, **changes).items() if value is not None}
 
 
+def public_subnet(**changes):
+    """Make the right public subnet, with any settings that differ."""
+    subnet = {"SubnetId": PUBLIC_SUBNET, "VpcId": VPC, "Tags": named(final.PUBLIC_SUBNET)}
+    return dict(subnet, **changes)
+
+
+def private_subnet(**changes):
+    """Make the right private subnet, with any settings that differ."""
+    subnet = {"SubnetId": PRIVATE_SUBNET, "VpcId": VPC, "Tags": named(final.PRIVATE_SUBNET)}
+    return dict(subnet, **changes)
+
+
 def database_host(**changes):
     """Make the right database host, with any settings that differ."""
     server = {
@@ -135,6 +147,12 @@ class FinalTest(unittest.TestCase):
         default = {"VpcId": "vpc-default"}  # it has no tags
         vpcs = vpcs or (default, {"VpcId": VPC, "Tags": named(final.VPC)})
         self.stubbed.answer("ec2", "describe_vpcs", {"Vpcs": list(vpcs)}, {})
+
+    def answer_subnets(self, *subnets):
+        """Queue every subnet in sales-vpc. With none given, both right subnets."""
+        subnets = subnets or (public_subnet(), private_subnet())
+        params = {"Filters": [filter_for("vpc-id", VPC)]}
+        self.stubbed.answer("ec2", "describe_subnets", {"Subnets": list(subnets)}, params)
 
     def answer_own_table(self, subnet, *routes):
         """Queue the route table a subnet is associated with. With no routes, there is none."""
@@ -245,13 +263,30 @@ class FinalTest(unittest.TestCase):
             ["Bucket Versioning is on for the bucket.",
              "A snapshot of the web server's volume carries the tag team = sales."])
 
+    def test_the_main_criteria_follow_the_tickets_of_the_sheet(self):
+        self.assertEqual([check.criterion for check in self.main_checks()], [
+            "The public subnet of sales-vpc routes 0.0.0.0/0 to the internet gateway.",
+            "The private subnet of sales-vpc routes 0.0.0.0/0 to a NAT gateway.",
+            "The NAT gateway is a zonal NAT gateway in the public subnet.",
+            "The web server runs in sales-vpc.",
+            "The web server has a public IPv4 address.",
+            "The web server's security group allows HTTP from any address.",
+            "Anyone can open the Request a Quote page over HTTP at the web server's public address.",
+            "The database host runs in sales-vpc.",
+            "The database host has no public IPv4 address.",
+            "The database host's security group allows only MySQL, TCP port 3306, from the web server's security group.",
+            "The database host is online in Session Manager.",
+            "The bucket for the Sales team's files exists.",
+            "All four Block Public Access settings are on for the bucket.",
+        ])
+
     def test_the_bonus_criteria_are_graded_and_never_left_to_the_instructor(self):
         for check in self.bonus_checks():
             with self.subTest(criterion=check.criterion):
                 self.assertFalse(check.instructor)
 
     def test_the_tickets_include_the_bonus_ticket(self):
-        self.assertEqual(final.TICKETS, "CLOUD-F1, CLOUD-F2, CLOUD-F3")
+        self.assertEqual(final.TICKETS, "CLOUD-F1, CLOUD-F2, CLOUD-F3, CLOUD-F4, CLOUD-F5")
 
     # The score with the bonus, as cg prints it
 
@@ -387,6 +422,110 @@ class FinalTest(unittest.TestCase):
         self.answer_servers(web_server(), web_server(), database_host())
         self.check_server_problem(final.WEB_SERVER, messages.MORE_SERVERS, count=2)
 
+    # find_subnet: telling the two subnets apart
+
+    def found_subnet(self, name):
+        return final.find_subnet(self.stubbed.aws, name)["SubnetId"]
+
+    def check_both_subnets_are_found(self):
+        self.assertEqual(self.found_subnet(final.PUBLIC_SUBNET), PUBLIC_SUBNET)
+        self.assertEqual(self.found_subnet(final.PRIVATE_SUBNET), PRIVATE_SUBNET)
+
+    def test_subnets_are_found_by_name_beside_another(self):
+        untagged = {"SubnetId": "subnet-other", "VpcId": VPC}
+        tagged = {"SubnetId": "subnet-other", "VpcId": VPC, "Tags": named("example")}
+        for other in (untagged, tagged):
+            with self.fresh(other):
+                self.answer_vpcs()
+                self.answer_subnets(other, public_subnet(), private_subnet())
+                self.check_both_subnets_are_found()
+
+    def test_subnets_are_found_by_name_without_the_tag(self):
+        self.answer_vpcs()
+        self.answer_subnets(
+            public_subnet(Tags=named(final.PUBLIC_SUBNET, tag=None)),
+            private_subnet(Tags=named(final.PRIVATE_SUBNET, tag=None)))
+        self.check_both_subnets_are_found()
+
+    def test_one_wrong_subnet_name_costs_nothing(self):
+        cases = [
+            (public_subnet(Tags=named("example")), private_subnet()),
+            (public_subnet(), private_subnet(Tags=named("example"))),
+            (public_subnet(), private_subnet(Tags=[TAG])),
+        ]
+        for subnets in cases:
+            with self.fresh(subnets):
+                self.answer_vpcs()
+                self.answer_subnets(*subnets)
+                self.check_both_subnets_are_found()
+
+    def check_subnet_problem(self, name, message, **details):
+        with self.assertRaises(aws.Problem) as raised:
+            self.found_subnet(name)
+        self.assertEqual(str(raised.exception), message.format(name=name, **details))
+
+    def test_two_wrong_subnet_names_cannot_be_told_apart(self):
+        self.answer_vpcs()
+        self.answer_subnets(public_subnet(Tags=named("one")), private_subnet(Tags=named("two")))
+        for name in (final.PUBLIC_SUBNET, final.PRIVATE_SUBNET):
+            self.check_subnet_problem(name, messages.WHICH_SUBNET)
+
+    def test_one_subnet_with_a_wrong_name_could_be_either(self):
+        self.answer_vpcs()
+        self.answer_subnets(public_subnet(Tags=named("example")))
+        self.check_subnet_problem(final.PUBLIC_SUBNET, messages.WHICH_SUBNET)
+
+    def test_two_subnets_left_could_each_be_the_other(self):
+        self.answer_vpcs()
+        self.answer_subnets(public_subnet(), private_subnet(Tags=[TAG]), private_subnet(Tags=[TAG]))
+        self.check_subnet_problem(final.PRIVATE_SUBNET, messages.WHICH_SUBNET)
+
+    def test_a_missing_subnet(self):
+        self.answer_vpcs()
+        self.answer_subnets(public_subnet())
+        self.check_subnet_problem(final.PRIVATE_SUBNET, messages.NO_SUBNET)
+
+    def test_no_subnet_at_all(self):
+        self.answer_vpcs()
+        self.answer_subnets({"SubnetId": "subnet-other", "VpcId": VPC, "Tags": named("example", tag=None)})
+        for name in (final.PUBLIC_SUBNET, final.PRIVATE_SUBNET):
+            self.check_subnet_problem(
+                name, messages.NONE_FOUND_OR_NAMED, kind=messages.SUBNET, key=KEY, value=VALUE)
+
+    def test_a_subnet_with_the_wrong_name_gets_a_remark(self):
+        for wrong, right in ((public_subnet, final.PUBLIC_SUBNET), (private_subnet, final.PRIVATE_SUBNET)):
+            with self.fresh(right):
+                other = private_subnet() if wrong is public_subnet else public_subnet()
+                self.answer_vpcs()
+                self.answer_subnets(wrong(Tags=named("example")), other)
+                subnet = wrong()["SubnetId"]
+                self.assertEqual(self.found_subnet(right), subnet)
+                self.assertEqual(self.stubbed.aws.remarks, [remark(messages.SUBNET, subnet, right)])
+
+    def test_subnets_with_the_right_names_get_no_remark(self):
+        self.answer_vpcs()
+        self.answer_subnets()
+        self.check_both_subnets_are_found()
+        self.assertEqual(self.stubbed.aws.remarks, [])
+
+    def test_the_subnet_remark_is_added_once(self):
+        self.answer_vpcs()
+        self.answer_subnets(public_subnet(Tags=named("example")), private_subnet())  # Aws asks once, then remembers
+        self.answer_own_table(PUBLIC_SUBNET, LOCAL_ROUTE, INTERNET_ROUTE)
+        self.assertTrue(self.check(final.public_subnet_routes_to_internet))
+        self.assertTrue(self.check(final.public_subnet_routes_to_internet))
+        self.assertEqual(self.stubbed.aws.remarks, [remark(messages.SUBNET, PUBLIC_SUBNET, final.PUBLIC_SUBNET)])
+
+    def test_two_subnets_of_one_name(self):
+        self.answer_vpcs()
+        self.answer_subnets(public_subnet(), public_subnet(), private_subnet())
+        self.check_subnet_problem(final.PUBLIC_SUBNET, messages.MORE_SUBNETS, count=2)
+
+    def test_subnets_are_looked_for_only_in_sales_vpc(self):
+        self.answer_vpcs({"VpcId": VPC, "Tags": named("example", tag=None)})
+        self.assert_problem(
+            final.public_subnet_routes_to_internet, messages.NO_VPC, name=final.VPC, key=KEY, value=VALUE)
+
     # web_server_runs and database_host_runs
 
     RUNS = [(final.web_server_runs, "i-web"), (final.database_host_runs, "i-database")]
@@ -462,35 +601,34 @@ class FinalTest(unittest.TestCase):
         self.answer_servers(web_server(PublicIpAddress=None), database_host())
         self.assert_problem(final.web_server_has_public_address, messages.NO_PUBLIC_ADDRESS, instance="i-web")
 
-    # web_subnet_routes_to_internet
+    # public_subnet_routes_to_internet
 
     def test_internet_route_passes(self):
-        self.answer_servers()
         self.answer_vpcs()
+        self.answer_subnets()
         self.answer_own_table(PUBLIC_SUBNET, LOCAL_ROUTE, INTERNET_ROUTE)
-        self.assertTrue(self.check(final.web_subnet_routes_to_internet))
+        self.assertTrue(self.check(final.public_subnet_routes_to_internet))
 
     def test_internet_route_passes_on_the_main_route_table(self):
-        self.answer_servers()
         self.answer_vpcs()
+        self.answer_subnets()
         self.answer_own_table(PUBLIC_SUBNET)
         self.answer_main_table(LOCAL_ROUTE, INTERNET_ROUTE)
-        self.assertTrue(self.check(final.web_subnet_routes_to_internet))
+        self.assertTrue(self.check(final.public_subnet_routes_to_internet))
 
     def test_internet_route_fails_with_any_other_route(self):
         for route in (LOCAL_ROUTE, NAT_ROUTE, dict(INTERNET_ROUTE, State="blackhole")):
             with self.fresh(route):
-                self.answer_servers()
                 self.answer_vpcs()
+                self.answer_subnets()
                 self.answer_own_table(PUBLIC_SUBNET, LOCAL_ROUTE, route)
                 self.assert_problem(
-                    final.web_subnet_routes_to_internet, messages.NO_INTERNET_ROUTE, subnet=PUBLIC_SUBNET)
+                    final.public_subnet_routes_to_internet, messages.NO_INTERNET_ROUTE, subnet=PUBLIC_SUBNET)
 
-    def test_internet_route_fails_in_another_vpc(self):
-        self.answer_servers(web_server(VpcId=OTHER_VPC), database_host())
+    def test_internet_route_fails_without_the_public_subnet(self):
         self.answer_vpcs()
-        self.assert_problem(final.web_subnet_routes_to_internet, messages.OTHER_VPC,
-                            instance="i-web", found=OTHER_VPC, name=final.VPC, wanted=VPC)
+        self.answer_subnets(private_subnet())
+        self.assert_problem(final.public_subnet_routes_to_internet, messages.NO_SUBNET, name=final.PUBLIC_SUBNET)
 
     # web_server_allows_http
 
@@ -605,32 +743,40 @@ class FinalTest(unittest.TestCase):
                 self.answer_status(*statuses)
                 self.assert_problem(final.database_host_is_online, messages.NOT_ONLINE, instance="i-database")
 
-    # database_subnet_routes_to_nat
+    # private_subnet_routes_to_nat
 
     def test_nat_route_passes(self):
-        self.answer_servers()
+        self.answer_vpcs()
+        self.answer_subnets()
         self.answer_own_table(PRIVATE_SUBNET, LOCAL_ROUTE, NAT_ROUTE)
-        self.assertTrue(self.check(final.database_subnet_routes_to_nat))
+        self.assertTrue(self.check(final.private_subnet_routes_to_nat))
 
     def test_nat_route_fails_with_any_other_route(self):
         narrow = dict(NAT_ROUTE, DestinationCidrBlock="203.0.113.0/24")
         for route in (LOCAL_ROUTE, INTERNET_ROUTE, narrow, dict(NAT_ROUTE, State="blackhole")):
             with self.fresh(route):
-                self.answer_servers()
+                self.answer_vpcs()
+                self.answer_subnets()
                 self.answer_own_table(PRIVATE_SUBNET, LOCAL_ROUTE, route)
                 self.assert_problem(
-                    final.database_subnet_routes_to_nat, messages.NO_WAY_OUT, subnet=PRIVATE_SUBNET)
+                    final.private_subnet_routes_to_nat, messages.NO_WAY_OUT, subnet=PRIVATE_SUBNET)
 
-    # nat_gateway_is_public
+    def test_nat_route_fails_without_the_private_subnet(self):
+        self.answer_vpcs()
+        self.answer_subnets(public_subnet())
+        self.assert_problem(final.private_subnet_routes_to_nat, messages.NO_SUBNET, name=final.PRIVATE_SUBNET)
+
+    # nat_gateway_is_zonal
 
     def answer_nat(self, **changes):
-        self.answer_servers()
+        self.answer_vpcs()
+        self.answer_subnets()
         self.answer_own_table(PRIVATE_SUBNET, LOCAL_ROUTE, NAT_ROUTE)
         self.answer_nat_gateway(**changes)
 
     def test_nat_gateway_passes(self):
         self.answer_nat()
-        self.assertTrue(self.check(final.nat_gateway_is_public))
+        self.assertTrue(self.check(final.nat_gateway_is_zonal))
 
     def test_nat_gateway_fails_with_any_other_setting(self):
         cases = [
@@ -641,13 +787,36 @@ class FinalTest(unittest.TestCase):
         for changes in cases:
             with self.fresh(changes):
                 self.answer_nat(**changes)
-                self.assert_problem(final.nat_gateway_is_public, messages.OTHER_NAT_GATEWAY,
+                self.assert_problem(final.nat_gateway_is_zonal, messages.NOT_IN_PUBLIC_SUBNET,
                                     nat_gateway=NAT_GATEWAY, subnet=PUBLIC_SUBNET)
 
     def test_nat_gateway_fails_without_a_route_to_it(self):
-        self.answer_servers()
+        self.answer_vpcs()
+        self.answer_subnets()
         self.answer_own_table(PRIVATE_SUBNET, LOCAL_ROUTE)
-        self.assert_problem(final.nat_gateway_is_public, messages.NO_WAY_OUT, subnet=PRIVATE_SUBNET)
+        self.assert_problem(final.nat_gateway_is_zonal, messages.NO_WAY_OUT, subnet=PRIVATE_SUBNET)
+
+    def test_nat_gateway_fails_without_the_public_subnet(self):
+        self.answer_vpcs()
+        self.answer_subnets(private_subnet())
+        self.answer_own_table(PRIVATE_SUBNET, LOCAL_ROUTE, NAT_ROUTE)
+        self.answer_nat_gateway()
+        self.assert_problem(final.nat_gateway_is_zonal, messages.NO_SUBNET, name=final.PUBLIC_SUBNET)
+
+    # The network criteria need no server
+
+    def test_the_network_criteria_pass_with_no_servers_at_all(self):
+        # No answer is queued for DescribeInstances, so a call for the servers would fail the test.
+        self.answer_vpcs()
+        self.answer_subnets()
+        self.answer_own_table(PUBLIC_SUBNET, LOCAL_ROUTE, INTERNET_ROUTE)
+        self.answer_own_table(PRIVATE_SUBNET, LOCAL_ROUTE, NAT_ROUTE)
+        self.answer_nat_gateway()
+        for check in (
+            final.public_subnet_routes_to_internet, final.private_subnet_routes_to_nat, final.nat_gateway_is_zonal
+        ):
+            with self.subTest(criterion=check.criterion):
+                self.assertTrue(self.check(check))
 
     # bucket_exists
 

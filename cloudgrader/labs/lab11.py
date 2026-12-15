@@ -1,4 +1,4 @@
-"""Lab 11: Monitoring With CloudWatch Alarms (CLOUD-12, CLOUD-13).
+"""Lab 11: Monitoring With CloudWatch Alarms (CLOUD-110, CLOUD-111).
 
 Each criterion's text matches its ticket word for word.
 When a ticket changes, this file changes in the same pass.
@@ -7,7 +7,7 @@ When a ticket changes, this file changes in the same pass.
 import messages
 from aws import Problem, criterion
 
-TICKETS = "CLOUD-12, CLOUD-13"
+TICKETS = "CLOUD-110, CLOUD-111"
 SERVER_TAG = ("lab", "10")  # the web server comes from Lab 10
 WEB_SERVER = "portal-web-02"
 TOPIC = "ops-alerts"
@@ -18,7 +18,7 @@ PERIOD = 300  # five minutes, in seconds
 THRESHOLD = 30  # percent
 
 
-# CLOUD-12
+# CLOUD-110
 
 
 @criterion("The topic ops-alerts has a confirmed email subscription.")
@@ -82,7 +82,7 @@ def alarm_sent_notification(aws):
     raise Problem(messages.NO_NOTIFICATION.format(alarm=ALARM, topic=TOPIC))
 
 
-# CLOUD-13
+# CLOUD-111
 
 
 @criterion("The AWS CLI listed the account's lab tags.")

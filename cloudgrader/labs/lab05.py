@@ -1,13 +1,13 @@
-"""Lab 5: Hosting a Static Website on Amazon S3 (CLOUD-05).
+"""Lab 5: Hosting a Static Website on Amazon S3 (CLOUD-50).
 
-Each criterion's text matches the CLOUD-05 ticket word for word.
+Each criterion's text matches the CLOUD-50 ticket word for word.
 When the ticket changes, this file changes in the same pass.
 """
 
 import messages
 from aws import Problem, criterion, public_read
 
-TICKETS = "CLOUD-05"
+TICKETS = "CLOUD-50"
 TAG = ("lab", "05")
 PAGE_FILE = "index.html"
 PAGE_TEXT = "Public Information"  # the heading of the information page
