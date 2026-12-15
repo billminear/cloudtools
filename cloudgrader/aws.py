@@ -600,6 +600,17 @@ class Aws:
             return True
         raise Problem(messages.NO_TAG_LIST_YET.format(key=key))
 
+    def called_with_cli(self, event_name):
+        """True if CloudTrail Event history shows a call with this name, made with the AWS CLI, that worked."""
+        # The console and cg make some of the same calls. Keep only the AWS CLI's events.
+        lookup = {"AttributeKey": "EventName", "AttributeValue": event_name}
+        events = self.call(
+            "cloudtrail", "LookupEvents", query='Events[?contains(CloudTrailEvent, `"aws-cli/"`)]',
+            LookupAttributes=[lookup])
+        if any(cli_call_worked(json.loads(event["CloudTrailEvent"])) for event in events):
+            return True
+        raise Problem(messages.NO_CLI_CALL_YET.format(event=event_name))
+
     def session_found(self, instance):
         """True if Session Manager has connected to this EC2 instance, now or before."""
         instance_id = instance["InstanceId"]
@@ -826,6 +837,11 @@ def shows_port(record, port):
     if first is not None and last is not None and first <= port <= last:
         return True
     return any(shows_port(part, port) for part in record.values())
+
+
+def cli_call_worked(record):
+    """True if a CloudTrail record shows a call made with the AWS CLI that AWS did not refuse."""
+    return record["userAgent"].startswith("aws-cli/") and "errorCode" not in record
 
 
 def lists_tags(record, key):

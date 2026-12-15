@@ -77,6 +77,7 @@ NO_NAT_ROUTE = "The route table {route_table} has no active 0.0.0.0/0 route to t
 NOT_RUNNING = "The EC2 instance {instance} reads {state}. It should read running."
 OTHER_SUBNET = "The EC2 instance {instance} is in the subnet {found}. It should be in {name}, the subnet {wanted}."
 NO_TAG_LIST_YET = "CloudTrail has no record yet of the AWS CLI listing the tags with the key {key}. A new event can take a few minutes to appear. Run cg again in a few minutes."
+NO_CLI_CALL_YET = "CloudTrail has no record yet of a {event} call made with the AWS CLI. A new event can take a few minutes to appear. Run cg again in a few minutes."
 NO_TOPIC = "The account has no SNS topic named {name}."
 NO_ALARM = "The account has no CloudWatch alarm named {name}."
 NO_SUBSCRIPTION = "The SNS topic {topic} has no confirmed email subscription. Its subscriptions are shown under the calls cg made."
