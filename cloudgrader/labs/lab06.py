@@ -1,13 +1,13 @@
-"""Lab 6: Writing a Least-Privilege IAM Policy (CLOUD-06).
+"""Lab 6: Writing a Least-Privilege IAM Policy (CLOUD-60).
 
-Each criterion's text matches the CLOUD-06 ticket word for word.
+Each criterion's text matches the CLOUD-60 ticket word for word.
 When the ticket changes, this file changes in the same pass.
 """
 
 import messages
 from aws import Problem, allow_statements, criterion, denied_to_anyone, only_reads, public_read
 
-TICKETS = "CLOUD-06"
+TICKETS = "CLOUD-60"
 BUCKET_TAG = ("lab", "05")  # the bucket comes from Lab 5
 POLICY_NAME = "read-page"  # an IAM policy cannot be tagged here, so it is found by name
 PAGE_FILE = "index.html"

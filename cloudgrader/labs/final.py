@@ -1,10 +1,13 @@
-"""Final Skills Exam (CLOUD-F1, CLOUD-F2, CLOUD-F3).
+"""Final Skills Exam (CLOUD-F1, CLOUD-F2, CLOUD-F3, CLOUD-F4, CLOUD-F5).
 
 Each criterion's text matches the tickets word for word. When the tickets
 change, this file changes in the same pass.
 
-The CLOUD-F3 criteria are a bonus. Each one met adds BONUS_POINTS to the
+The CLOUD-F5 criteria are a bonus. Each one met adds BONUS_POINTS to the
 score, and the score can pass 10.
+
+The network criteria (CLOUD-F1) find the two subnets by their names, so they
+do not depend on either server.
 
 A resource is found by its tag or its name. One found with a different name
 gets a remark that costs nothing.
@@ -14,10 +17,12 @@ import messages
 from aws import Problem, criterion, has_tag, inbound_rules, is_named, nat_gateway_route, routes_to_internet, rule_text
 from labs import exam_build
 
-TICKETS = "CLOUD-F1, CLOUD-F2, CLOUD-F3"
+TICKETS = "CLOUD-F1, CLOUD-F2, CLOUD-F3, CLOUD-F4, CLOUD-F5"
 BONUS_POINTS = 0.5  # what each bonus criterion met adds
 TAG = ("team", "sales")
 VPC = "sales-vpc"
+PUBLIC_SUBNET = "sales-public-subnet"
+PRIVATE_SUBNET = "sales-private-subnet"
 WEB_SERVER = "sales-web-01"
 DATABASE_HOST = "sales-db-01"
 BUCKET_START = "sales-files-"
@@ -25,6 +30,33 @@ BUCKET_NAME = "sales-files-<initials>-1234"  # how the sheet writes the bucket's
 PAGE_TEXT = "Request a Quote"  # the heading of the page the web server gives
 HTTP = 80
 DATABASE_PORT = 3306  # MySQL
+
+
+@criterion("The public subnet of sales-vpc routes 0.0.0.0/0 to the internet gateway.")
+def public_subnet_routes_to_internet(aws):
+    subnet = find_subnet(aws, PUBLIC_SUBNET)
+    if routes_to_internet(aws.route_table(subnet)):
+        return True
+    raise Problem(messages.NO_INTERNET_ROUTE.format(subnet=subnet["SubnetId"]))
+
+
+@criterion("The private subnet of sales-vpc routes 0.0.0.0/0 to a NAT gateway.")
+def private_subnet_routes_to_nat(aws):
+    find_nat_gateway(aws)  # raises a Problem when there is no such route
+    return True
+
+
+@criterion("The NAT gateway is a zonal NAT gateway in the public subnet.")
+def nat_gateway_is_zonal(aws):
+    nat_gateway = aws.nat_gateway_with_id(find_nat_gateway(aws))
+    subnet = find_subnet(aws, PUBLIC_SUBNET)["SubnetId"]
+    if (
+        nat_gateway["State"] == "available"
+        and nat_gateway.get("AvailabilityMode") == "zonal"
+        and nat_gateway.get("SubnetId") == subnet  # a regional one has no subnet
+    ):
+        return True
+    raise Problem(messages.NOT_IN_PUBLIC_SUBNET.format(nat_gateway=nat_gateway["NatGatewayId"], subnet=subnet))
 
 
 @criterion("The web server runs in sales-vpc.")
@@ -36,15 +68,6 @@ def web_server_runs(aws):
 def web_server_has_public_address(aws):
     aws.public_address(find_server(aws, WEB_SERVER))  # raises a Problem when there is none
     return True
-
-
-@criterion("The web server's subnet routes 0.0.0.0/0 to the internet gateway of sales-vpc.")
-def web_subnet_routes_to_internet(aws):
-    server = find_server(aws, WEB_SERVER)
-    in_vpc(aws, server)  # the default VPC has an internet gateway of its own
-    if routes_to_internet(aws.route_table(server)):
-        return True
-    raise Problem(messages.NO_INTERNET_ROUTE.format(subnet=server["SubnetId"]))
 
 
 @criterion("The web server's security group allows HTTP from any address.")
@@ -95,25 +118,6 @@ def database_host_is_online(aws):
     if aws.session_manager_status(server) == "Online":
         return True
     raise Problem(messages.NOT_ONLINE.format(instance=server["InstanceId"]))
-
-
-@criterion("The database host's subnet routes 0.0.0.0/0 to a NAT gateway.")
-def database_subnet_routes_to_nat(aws):
-    find_nat_gateway(aws)  # raises a Problem when there is no such route
-    return True
-
-
-@criterion("The NAT gateway is a zonal NAT gateway in the web server's subnet.")
-def nat_gateway_is_public(aws):
-    nat_gateway = aws.nat_gateway_with_id(find_nat_gateway(aws))
-    subnet = find_server(aws, WEB_SERVER)["SubnetId"]
-    if (
-        nat_gateway["State"] == "available"
-        and nat_gateway.get("AvailabilityMode") == "zonal"
-        and nat_gateway.get("SubnetId") == subnet  # a regional one has no subnet
-    ):
-        return True
-    raise Problem(messages.OTHER_NAT_GATEWAY.format(nat_gateway=nat_gateway["NatGatewayId"], subnet=subnet))
 
 
 @criterion("The bucket for the Sales team's files exists.")
@@ -183,6 +187,38 @@ def find_server(aws, name):
     raise Problem(messages.WHICH_SERVER.format(name=name))
 
 
+def find_subnet(aws, name):
+    """Return the public subnet or the private subnet of sales-vpc.
+
+    Both carry the same tag, so only their names tell them apart. A subnet with
+    the right name is found whether it has the tag or not. When one name is
+    right, the other subnet is the one left with the tag. A subnet with a
+    different name than the sheet's gets a remark.
+    """
+    subnet_names = (PUBLIC_SUBNET, PRIVATE_SUBNET)
+    # Every subnet in sales-vpc with the tag or either name
+    found = [
+        subnet for subnet in aws.subnets(find_vpc(aws))
+        if has_tag(subnet, TAG) or any(is_named(subnet, each) for each in subnet_names)
+    ]
+    right = [subnet for subnet in found if is_named(subnet, name)]
+    if len(right) == 1:
+        return right[0]
+    if right:
+        raise Problem(messages.MORE_SUBNETS.format(count=len(right), name=name))
+
+    misnamed = [subnet for subnet in found if not any(is_named(subnet, each) for each in subnet_names)]
+    if not found:
+        key, value = TAG
+        raise Problem(messages.NONE_FOUND_OR_NAMED.format(kind=messages.SUBNET, key=key, value=value, name=name))
+    if not misnamed:  # only the other subnet was found
+        raise Problem(messages.NO_SUBNET.format(name=name))
+    if len(misnamed) == 1 and len(found) > 1:  # the others have the other subnet's name
+        exam_build.note_name(aws, messages.SUBNET, misnamed[0]["SubnetId"], name)
+        return misnamed[0]
+    raise Problem(messages.WHICH_SUBNET.format(name=name))
+
+
 def find_vpc(aws):
     """Return the VPC with the tag or the name. A VPC with a different name gets a remark."""
     vpc = aws.vpc_named(VPC, TAG)
@@ -225,12 +261,12 @@ def runs_in_vpc(aws, server):
 
 
 def find_nat_gateway(aws):
-    """Return the ID of the NAT gateway that the database host's subnet routes to."""
-    server = find_server(aws, DATABASE_HOST)
-    nat_gateway = nat_gateway_route(aws.route_table(server))
+    """Return the ID of the NAT gateway that the private subnet routes to."""
+    subnet = find_subnet(aws, PRIVATE_SUBNET)
+    nat_gateway = nat_gateway_route(aws.route_table(subnet))
     if nat_gateway:
         return nat_gateway
-    raise Problem(messages.NO_WAY_OUT.format(subnet=server["SubnetId"]))
+    raise Problem(messages.NO_WAY_OUT.format(subnet=subnet["SubnetId"]))
 
 
 def all_rules(groups):

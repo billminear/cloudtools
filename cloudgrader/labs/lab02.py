@@ -1,12 +1,12 @@
-"""Lab 2: Launching an EC2 Web Server (CLOUD-02).
+"""Lab 2: Launching an EC2 Web Server (CLOUD-20).
 
-Each criterion's text matches the CLOUD-02 ticket word for word.
+Each criterion's text matches the CLOUD-20 ticket word for word.
 When the ticket changes, this file changes in the same pass.
 """
 
 from aws import criterion
 
-TICKETS = "CLOUD-02"
+TICKETS = "CLOUD-20"
 TAG = ("lab", "02")
 PAGE_TEXT = "Web server running"  # the heading of the page the web server gives
 

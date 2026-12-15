@@ -1,6 +1,6 @@
-"""Lab 8: Tracing a Request With Network Tools (CLOUD-08).
+"""Lab 8: Tracing a Request With Network Tools (CLOUD-80).
 
-Each criterion's text matches the CLOUD-08 ticket word for word.
+Each criterion's text matches the CLOUD-80 ticket word for word.
 When the ticket changes, this file changes in the same pass.
 
 CloudTrail Event history shows the order of the drill: the HTTP rule
@@ -10,7 +10,7 @@ removed and added back, a connection, then the stop and start.
 import messages
 from aws import Problem, criterion, inbound_rules
 
-TICKETS = "CLOUD-08"
+TICKETS = "CLOUD-80"
 TAG = ("lab", "03")  # the web server and its security group come from Lab 3
 PAGE_TEXT = "Support Portal"  # the heading of the support portal page
 HTTP = 80

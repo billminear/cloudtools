@@ -1,6 +1,6 @@
-"""Lab 13: Designing and Building From Requirements (CLOUD-16).
+"""Lab 13: Designing and Building From Requirements (CLOUD-130).
 
-The CLOUD-16 ticket lists no criteria, so the ones here are cg's own. They
+The CLOUD-130 ticket lists no criteria, so the ones here are cg's own. They
 are grouped under the ticket's four needs, and each need is worth the same.
 
 The ticket gives the names and the tag. A resource is found by either one, so
@@ -10,7 +10,7 @@ a wrong name costs nothing.
 import messages
 from aws import Problem, criterion, has_tag, inbound_rules, is_named, nat_gateway_route, routes_to_internet, rule_text
 
-TICKETS = "CLOUD-16"
+TICKETS = "CLOUD-130"
 TAG = ("team", "events")
 VPC = "events-vpc"
 WEB_SERVER = "events-web-01"
@@ -143,7 +143,7 @@ def bucket_is_private(aws):
 # The tag
 
 
-@criterion("Everything built for CLOUD-16 carries the tag team = events.", need=TAGS)
+@criterion("Everything built for CLOUD-130 carries the tag team = events.", need=TAGS)
 def everything_has_the_tag(aws):
     key, value = TAG
     built = aws.everything_in(aws.vpc_named(VPC, TAG))
