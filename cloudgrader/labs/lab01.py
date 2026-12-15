@@ -1,12 +1,12 @@
-"""Lab 1: Account Access and the AWS CLI (CLOUD-01).
+"""Lab 1: Account Access and the AWS CLI (CLOUD-10).
 
-Each criterion's text matches the CLOUD-01 ticket word for word.
+Each criterion's text matches the CLOUD-10 ticket word for word.
 When the ticket changes, this file changes in the same pass.
 """
 
 from aws import criterion
 
-TICKETS = "CLOUD-01"
+TICKETS = "CLOUD-10"
 
 
 @criterion("The AWS CLI returned your account identity.")
