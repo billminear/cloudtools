@@ -335,7 +335,9 @@ class ScreenTest(unittest.TestCase):
         run = dict(RUN, name=name, tickets=check_file.TICKETS)
         rule = " " + cg.RULE
         expected = "\n".join([
-            " " + messages.TITLE.format(version=VERSION, name=name, tickets=check_file.TICKETS),
+            " " + (messages.TITLE.format(version=VERSION, name=name, tickets=check_file.TICKETS)
+                   if check_file.TICKETS
+                   else messages.TITLE_NO_TICKETS.format(version=VERSION, name=name)),
             " " + messages.ACCOUNT_LINE.format(account="123456789012", time="2020-01-01 00:00 UTC"),
             rule,
             *[f"  PASS  {check.criterion}" for check in checks],
