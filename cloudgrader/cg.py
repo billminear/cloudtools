@@ -301,6 +301,13 @@ def result_line(result, color):
     return f"  {word}  {result.text}"
 
 
+def title(run):
+    """The title line. A check file with no ticket keys leaves them out."""
+    if run["tickets"]:
+        return messages.TITLE.format(version=run["version"], name=run["name"], tickets=run["tickets"])
+    return messages.TITLE_NO_TICKETS.format(version=run["version"], name=run["name"])
+
+
 def screen(run, results, color=False):
     """The lines cg prints, without the Saved line."""
     main = [result for result in results if not result.bonus]
@@ -308,7 +315,7 @@ def screen(run, results, color=False):
     graded = [result for result in main if result.passed is not None]
     others = [result for result in main if result.passed is None]
     lines = [
-        " " + messages.TITLE.format(version=run["version"], name=run["name"], tickets=run["tickets"]),
+        " " + title(run),
         " " + messages.ACCOUNT_LINE.format(account=run["account"], time=run["time"]),
         " " + RULE,
     ]

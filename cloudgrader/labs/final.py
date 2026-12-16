@@ -1,12 +1,12 @@
-"""Final Skills Exam (CLOUD-F1, CLOUD-F2, CLOUD-F3, CLOUD-F4, CLOUD-F5).
+"""Final Skills Exam.
 
-Each criterion's text matches the tickets word for word. When the tickets
-change, this file changes in the same pass.
+The exam has no ticket keys, so TICKETS is empty and the title line
+leaves them out.
 
-The CLOUD-F5 criteria are a bonus. Each one met adds BONUS_POINTS to the
-score, and the score can pass 10.
+Each bonus criterion met adds BONUS_POINTS to the score, and the score
+can pass 10.
 
-The network criteria (CLOUD-F1) find the two subnets by their names, so they
+The network criteria find the two subnets by their names, so they
 do not depend on either server.
 
 A resource is found by its tag or its name. One found with a different name
@@ -17,7 +17,7 @@ import messages
 from aws import Problem, criterion, has_tag, inbound_rules, is_named, nat_gateway_route, routes_to_internet, rule_text
 from labs import exam_build
 
-TICKETS = "CLOUD-F1, CLOUD-F2, CLOUD-F3, CLOUD-F4, CLOUD-F5"
+TICKETS = ""
 BONUS_POINTS = 0.5  # what each bonus criterion met adds
 TAG = ("team", "sales")
 VPC = "sales-vpc"

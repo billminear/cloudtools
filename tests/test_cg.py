@@ -151,7 +151,7 @@ class LoadCheckFileTest(unittest.TestCase):
         for name in names:
             with self.subTest(file=name):
                 check_file = cg.load_check_file(name)
-                self.assertTrue(check_file.TICKETS)
+                self.assertIsInstance(check_file.TICKETS, str)
                 self.assertGreater(len(cg.criteria(check_file)), 0)
 
 
@@ -242,6 +242,11 @@ class ScreenTest(unittest.TestCase):
             "  " + score,
         ])
         self.assertEqual(cg.screen(RUN, SAMPLE_RESULTS), expected)
+
+    def test_title_without_ticket_keys(self):
+        run = dict(RUN, tickets="")
+        expected = " " + messages.TITLE_NO_TICKETS.format(version=VERSION, name="Lab 1")
+        self.assertEqual(cg.screen(run, SAMPLE_RESULTS).splitlines()[0], expected)
 
     def test_criteria_the_instructor_checks_are_listed_with_no_score(self):
         rule = " " + cg.RULE
