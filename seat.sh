@@ -17,5 +17,9 @@ COPY=/tmp/cloudtools-fresh
   GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
   /usr/bin/git clone -q "$REPO" "$COPY" || exit 1
 
+# CloudShell's Python 3.13, the one that has boto3. /usr/bin/python3 is a
+# different Python without it (seen in CloudShell, 2026-12-16).
+PYTHON=/usr/local/python3.13/bin/python3
+
 # -E ignores PYTHON* settings. -s ignores packages installed for this user.
-exec /usr/bin/python3 -E -s "$COPY/cloudgrader/cg.py" "$@"
+exec "$PYTHON" -E -s "$COPY/cloudgrader/cg.py" "$@"
