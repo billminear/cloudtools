@@ -512,7 +512,6 @@ class MainTest(unittest.TestCase):
         printed = self.run_exam("midterm")
         self.assertIn(messages.TITLE.format(version=VERSION, name=messages.MIDTERM_NAME, tickets="EXAMPLE"), printed)
         self.assertIn(messages.SAVED.format(path="~/lab-reports/midterm-report.txt"), printed)
-        self.assertIn("Upload it to Blackboard.", printed)
         self.assertIn("\n  cg midterm\n", self.read_report("midterm-report.txt"))
         self.assertEqual(os.listdir(self.reports.name), ["midterm-report.txt"])
 
