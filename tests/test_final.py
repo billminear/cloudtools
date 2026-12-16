@@ -285,8 +285,8 @@ class FinalTest(unittest.TestCase):
             with self.subTest(criterion=check.criterion):
                 self.assertFalse(check.instructor)
 
-    def test_the_tickets_include_the_bonus_ticket(self):
-        self.assertEqual(final.TICKETS, "CLOUD-F1, CLOUD-F2, CLOUD-F3, CLOUD-F4, CLOUD-F5")
+    def test_the_exam_has_no_ticket_keys(self):
+        self.assertEqual(final.TICKETS, "")
 
     # The score with the bonus, as cg prints it
 
