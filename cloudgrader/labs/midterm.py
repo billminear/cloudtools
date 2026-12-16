@@ -1,13 +1,13 @@
-"""Midterm Skills Exam (CLOUD-M1, CLOUD-M2).
+"""Midterm Skills Exam.
 
-Each criterion's text matches the tickets word for word. When the tickets
-change, this file changes in the same pass.
+The exam has no ticket keys, so TICKETS is empty and the title line
+leaves them out.
 """
 
 from aws import criterion
 from labs import exam_build
 
-TICKETS = "CLOUD-M1, CLOUD-M2"
+TICKETS = ""
 TAG = ("team", "training")
 SECURITY_GROUP = "training-web-sg"
 WEB_SERVER = "training-web-01"

@@ -1,13 +1,13 @@
-"""Midterm Practice Scenario (CLOUD-P1, CLOUD-P2).
+"""Midterm Practice Scenario.
 
-Each criterion's text matches the tickets word for word. When the tickets
-change, this file changes in the same pass.
+The scenario has no ticket keys, so TICKETS is empty and the title line
+leaves them out.
 """
 
 from aws import criterion
 from labs import exam_build
 
-TICKETS = "CLOUD-P1, CLOUD-P2"
+TICKETS = ""
 TAG = ("team", "hr")
 SECURITY_GROUP = "careers-web-sg"
 WEB_SERVER = "careers-web-01"
