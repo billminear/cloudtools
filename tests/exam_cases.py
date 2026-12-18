@@ -26,7 +26,6 @@ CRITERIA = [
     "http_from_anywhere",
     "web_page_opens",
     "ssh_only_from_instance_connect",
-    "connected_through_instance_connect",
     "file_is_in_bucket",
     "website_page_opens",
     "policy_allows_only_public_reads",
@@ -106,12 +105,6 @@ class ExamTests:
         filters = {"Filters": [{"Name": "prefix-list-name", "Values": [name]}]}
         self.stubbed.answer("ec2", "describe_managed_prefix_lists", found, filters)
 
-    def answer_events(self, *names):
-        """Queue the CloudTrail events found for the web server. Each one is its name."""
-        found = {"Events": [{"EventName": name} for name in names]}
-        lookup = {"LookupAttributes": [{"AttributeKey": "ResourceName", "AttributeValue": "i-web"}]}
-        self.stubbed.answer("cloudtrail", "lookup_events", found, lookup)
-
     def answer_buckets(self, *names):
         """Queue every S3 bucket in the account."""
         self.stubbed.answer("s3", "list_buckets", {"Buckets": [{"Name": name} for name in names]})
@@ -158,7 +151,7 @@ class ExamTests:
 
     # The check file
 
-    def test_the_criteria_are_the_eight_in_order(self):
+    def test_the_criteria_are_the_seven_in_order(self):
         found = [check.__name__ for check in cg.criteria(self.exam)]
         self.assertEqual(found, CRITERIA)
 
@@ -244,19 +237,6 @@ class ExamTests:
         self.answer_groups(self.group(rules=[rule(22, prefix_lists=["pl-other"])]))
         self.answer_prefix_list()
         self.assertFalse(self.exam.ssh_only_from_instance_connect(self.stubbed.aws))
-
-    # connected_through_instance_connect
-
-    def test_connected_passes(self):
-        self.answer_servers()
-        self.answer_events("SendSSHPublicKey", "RunInstances")
-        self.assertTrue(self.exam.connected_through_instance_connect(self.stubbed.aws))
-
-    def test_connected_fails_with_only_another_event(self):
-        self.answer_servers()
-        self.answer_events("RunInstances")
-        with self.assertRaises(aws.Problem):
-            self.exam.connected_through_instance_connect(self.stubbed.aws)
 
     # file_is_in_bucket
 

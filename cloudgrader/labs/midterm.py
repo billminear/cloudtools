@@ -41,11 +41,6 @@ def ssh_only_from_instance_connect(aws):
     return exam_build.ssh_only_from_instance_connect(aws, BUILD.find_group(aws))
 
 
-@criterion("An administrator has connected through EC2 Instance Connect.")
-def connected_through_instance_connect(aws):
-    return exam_build.connected_through_instance_connect(aws, BUILD.find_server(aws))
-
-
 @criterion("The temporary Class Schedule page's file, schedule.html, is in the bucket.")
 def file_is_in_bucket(aws):
     return aws.holds_file(BUILD.find_bucket(aws), WEBSITE_FILE)

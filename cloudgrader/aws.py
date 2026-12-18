@@ -547,16 +547,6 @@ class Aws:
             return False
         return all(sources(rule) == [("prefix-list", prefix_list)] for rule in rules)
 
-    def event_found(self, event_name, resource_id):
-        """True if CloudTrail Event history holds this event for this resource.
-
-        A new event can take a few minutes to appear, so a missing event
-        raises a Problem that says to run cg again later.
-        """
-        if any(event["EventName"] == event_name for event in self.events(resource_id)):
-            return True
-        raise Problem(messages.NO_EVENT_YET.format(event=event_name, resource=resource_id))
-
     def events(self, resource_id):
         """Return every event in CloudTrail Event history that names this resource's ID."""
         lookup = {"AttributeKey": "ResourceName", "AttributeValue": resource_id}
@@ -576,7 +566,8 @@ class Aws:
     def first_event(self, event_name, resource_id, after=None, port=None):
         """Return when this event first happened, or first happened after another time.
 
-        Raises a Problem, as event_found does, if there is no such event.
+        A new event can take a few minutes to appear, so a missing event
+        raises a Problem that says to run cg again later.
         """
         for time in self.event_times(event_name, resource_id, port):
             if after is None or time > after:

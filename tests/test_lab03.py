@@ -11,7 +11,6 @@ import aws
 from labs import lab03
 
 TAG_FILTER = aws.tag_filter(lab03.TAG)
-STATE_FILTER = {"Name": "instance-state-name", "Values": aws.LIVE_STATES}
 ANYWHERE = {"CidrIp": "0.0.0.0/0"}
 ONE_RANGE = {"CidrIp": "203.0.113.0/24"}  # a range reserved for examples
 
@@ -41,23 +40,11 @@ class Lab03Test(unittest.TestCase):
         found = [{"GroupId": f"sg-{number}", "IpPermissions": rules} for number, rules in enumerate(groups)]
         self.stubbed.answer("ec2", "describe_security_groups", {"SecurityGroups": found}, {"Filters": [TAG_FILTER]})
 
-    def answer_instances(self, *states):
-        """Queue the EC2 instances found. Each one is its state."""
-        found = [{"InstanceId": "i-example", "State": {"Name": state}} for state in states]
-        filters = {"Filters": [TAG_FILTER, STATE_FILTER]}
-        self.stubbed.answer("ec2", "describe_instances", {"Reservations": [{"Instances": found}]}, filters)
-
     def answer_prefix_list(self):
         name = f"com.amazonaws.{aws.DEFAULT_REGION}.ec2-instance-connect"
         found = {"PrefixLists": [{"PrefixListId": "pl-example", "PrefixListName": name}]}
         filters = {"Filters": [{"Name": "prefix-list-name", "Values": [name]}]}
         self.stubbed.answer("ec2", "describe_managed_prefix_lists", found, filters)
-
-    def answer_events(self, *names):
-        """Queue the CloudTrail events found for the EC2 instance. Each one is its name."""
-        found = {"Events": [{"EventName": name} for name in names]}
-        lookup = {"LookupAttributes": [{"AttributeKey": "ResourceName", "AttributeValue": "i-example"}]}
-        self.stubbed.answer("cloudtrail", "lookup_events", found, lookup)
 
     # http_from_anywhere
 
@@ -82,25 +69,6 @@ class Lab03Test(unittest.TestCase):
         self.answer_groups([rule(80, [ANYWHERE])], [rule(80, [ANYWHERE])])
         with self.assertRaises(aws.Problem):
             lab03.http_from_anywhere(self.stubbed.aws)
-
-    # connected_through_instance_connect
-
-    def test_connected_passes(self):
-        self.answer_instances("running")
-        self.answer_events("SendSSHPublicKey", "RunInstances")
-        self.assertTrue(lab03.connected_through_instance_connect(self.stubbed.aws))
-
-    def test_connected_fails_with_only_another_event(self):
-        self.answer_instances("running")
-        self.answer_events("RunInstances")
-        with self.assertRaises(aws.Problem):
-            lab03.connected_through_instance_connect(self.stubbed.aws)
-
-    def test_connected_fails_without_any_event(self):
-        self.answer_instances("running")
-        self.answer_events()
-        with self.assertRaises(aws.Problem):
-            lab03.connected_through_instance_connect(self.stubbed.aws)
 
     # ssh_only_from_instance_connect
 

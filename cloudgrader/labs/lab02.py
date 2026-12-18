@@ -22,12 +22,3 @@ def page_opens(aws):
     # cg loads the page from CloudShell, which is outside the web server's network.
     instance = aws.instance(tag=TAG)
     return aws.page_shows(aws.public_address(instance), PAGE_TEXT)
-
-
-@criterion("An administrator has connected through EC2 Instance Connect.")
-def connected_through_instance_connect(aws):
-    # Each EC2 Instance Connect session sends the EC2 instance a key first.
-    # CloudTrail records that as a SendSSHPublicKey event that names the
-    # EC2 instance's ID.
-    instance = aws.instance(tag=TAG)
-    return aws.event_found("SendSSHPublicKey", instance["InstanceId"])
