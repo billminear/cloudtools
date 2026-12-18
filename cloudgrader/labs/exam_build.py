@@ -71,14 +71,6 @@ def ssh_only_from_instance_connect(aws, group):
     return aws.only_from(group, port=SSH_PORT, prefix_list=prefix_list)
 
 
-def connected_through_instance_connect(aws, instance):
-    """True if CloudTrail shows an EC2 Instance Connect session to this EC2 instance."""
-    # Each EC2 Instance Connect session sends the EC2 instance a key first.
-    # CloudTrail records that as a SendSSHPublicKey event that names the
-    # EC2 instance's ID.
-    return aws.event_found("SendSSHPublicKey", instance["InstanceId"])
-
-
 def policy_allows_only_public_reads(aws, bucket):
     """True if the bucket's policy lets anyone read its objects and does nothing else."""
     every_object = f"arn:aws:s3:::{bucket}/*"

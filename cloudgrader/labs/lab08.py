@@ -4,7 +4,7 @@ Each criterion's text matches the CLOUD-80 ticket word for word.
 When the ticket changes, this file changes in the same pass.
 
 CloudTrail Event history shows the order of the drill: the HTTP rule
-removed and added back, a connection, then the stop and start.
+removed and added back, then the stop and start.
 """
 
 import messages
@@ -23,14 +23,6 @@ def http_rule_was_restored(aws):
     return True
 
 
-@criterion("An administrator connected to the web server during the drill.")
-def connected_during_drill(aws):
-    # Each EC2 Instance Connect session sends the EC2 instance a key first.
-    # A connection from before the drill does not count.
-    aws.first_event("SendSSHPublicKey", server_id(aws), after=http_removed(aws))
-    return True
-
-
 @criterion("The web server was stopped and started after the HTTP rule was added back.")
 def server_was_restarted(aws):
     restarted(aws)
@@ -42,17 +34,6 @@ def page_opens(aws):
     # cg loads the page from CloudShell, which is outside the web server's network.
     server = aws.instance(tag=TAG)
     return aws.page_shows(aws.public_address(server), PAGE_TEXT)
-
-
-@criterion("No administrator connected to the web server after the stop and start.")
-def no_connection_after_restart(aws):
-    restarted(aws)  # with no stop and start, there is nothing to check
-    # The last start counts. Each new lab session starts the server again.
-    server = server_id(aws)
-    last_start = aws.event_times("StartInstances", server)[-1]
-    if any(time > last_start for time in aws.event_times("SendSSHPublicKey", server)):
-        raise Problem(messages.CONNECTED_AFTER_START.format(instance=server))
-    return True
 
 
 @criterion("The web server has the firewall rules it had before the drill.")

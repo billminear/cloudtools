@@ -35,12 +35,6 @@ class Lab02Test(unittest.TestCase):
                 instance["PublicIpAddress"] = address
         self.stubbed.answer("ec2", "describe_instances", {"Reservations": [{"Instances": found}]}, {"Filters": FILTERS})
 
-    def answer_events(self, *names):
-        """Queue the CloudTrail events found for the EC2 instance. Each one is its name."""
-        found = {"Events": [{"EventName": name} for name in names]}
-        lookup = {"LookupAttributes": [{"AttributeKey": "ResourceName", "AttributeValue": "i-example"}]}
-        self.stubbed.answer("cloudtrail", "lookup_events", found, lookup)
-
     def answer_page(self, **answer):
         """Stand in for the web server: return_value is its page, side_effect an error."""
         patch = mock.patch.object(aws, "get_page", **answer)
@@ -93,19 +87,6 @@ class Lab02Test(unittest.TestCase):
         with self.assertRaises(aws.Problem):
             lab02.page_opens(self.stubbed.aws)
         get_page.assert_not_called()
-
-    # connected_through_instance_connect
-
-    def test_connected_passes(self):
-        self.answer_instances("running")
-        self.answer_events("SendSSHPublicKey", "RunInstances")
-        self.assertTrue(lab02.connected_through_instance_connect(self.stubbed.aws))
-
-    def test_connected_fails_without_the_event(self):
-        self.answer_instances("running")
-        self.answer_events("RunInstances")
-        with self.assertRaises(aws.Problem):
-            lab02.connected_through_instance_connect(self.stubbed.aws)
 
 
 if __name__ == "__main__":

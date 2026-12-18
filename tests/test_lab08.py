@@ -11,7 +11,6 @@ from unittest import mock
 from helpers import StubbedAws  # first: it sets the import path
 
 import aws
-import messages
 from labs import lab08
 
 TAG_FILTER = aws.tag_filter(lab08.TAG)
@@ -24,11 +23,10 @@ START = datetime(2030, 1, 1, 12, 0, tzinfo=timezone.utc)
 # The events of a finished drill, in order, as event_list takes them
 REMOVED = ("RevokeSecurityGroupIngress", 1)
 ADDED = ("AuthorizeSecurityGroupIngress", 2)
-CONNECTED = ("SendSSHPublicKey", 3)
 STOPPED = ("StopInstances", 4)
 STARTED = ("StartInstances", 5)
 RULE_EVENTS = [REMOVED, ADDED]
-DRILL = [CONNECTED, STOPPED, STARTED]
+DRILL = [STOPPED, STARTED]
 
 
 def rule(port, ranges=(), prefix_lists=()):
@@ -124,19 +122,6 @@ class Lab08Test(unittest.TestCase):
         with self.assertRaises(aws.Problem):
             self.check_rule_events(RULE_EVENTS, port=lab08.SSH)
 
-    # connected_during_drill
-
-    def check_connection(self, server_events):
-        self.answer_drill(RULE_EVENTS, server_events)
-        return lab08.connected_during_drill(self.stubbed.aws)
-
-    def test_connected_passes(self):
-        self.assertTrue(self.check_connection(DRILL))
-
-    def test_connected_fails_when_only_before_the_drill(self):
-        with self.assertRaises(aws.Problem):
-            self.check_connection([("SendSSHPublicKey", 0), STOPPED, STARTED])
-
     # server_was_restarted
 
     def check_restart(self, server_events):
@@ -148,11 +133,11 @@ class Lab08Test(unittest.TestCase):
 
     def test_restart_fails_when_only_before_the_drill(self):
         with self.assertRaises(aws.Problem):
-            self.check_restart([("StopInstances", -2), ("StartInstances", -1), CONNECTED])
+            self.check_restart([("StopInstances", -2), ("StartInstances", -1)])
 
     def test_restart_fails_when_not_started_again(self):
         with self.assertRaises(aws.Problem):
-            self.check_restart([("StartInstances", 0), CONNECTED, STOPPED])
+            self.check_restart([("StartInstances", 0), STOPPED])
 
     # page_opens
 
@@ -172,28 +157,6 @@ class Lab08Test(unittest.TestCase):
         self.answer_instance(address=None)
         with self.assertRaises(aws.Problem):
             lab08.page_opens(self.stubbed.aws)
-
-    # no_connection_after_restart
-
-    def check_no_connection(self, server_events):
-        self.answer_drill(RULE_EVENTS, server_events)
-        return lab08.no_connection_after_restart(self.stubbed.aws)
-
-    def test_no_connection_passes(self):
-        self.assertTrue(self.check_no_connection(DRILL))
-
-    def test_no_connection_fails_after_the_start(self):
-        with self.assertRaises(aws.Problem) as raised:
-            self.check_no_connection(DRILL + [("SendSSHPublicKey", 6)])
-        self.assertEqual(str(raised.exception), messages.CONNECTED_AFTER_START.format(instance="i-example"))
-
-    def test_no_connection_passes_after_one_more_stop_and_start(self):
-        more = [("SendSSHPublicKey", 6), ("StopInstances", 7), ("StartInstances", 8)]
-        self.assertTrue(self.check_no_connection(DRILL + more))
-
-    def test_no_connection_fails_without_a_stop_and_start(self):
-        with self.assertRaises(aws.Problem):
-            self.check_no_connection([("StartInstances", 0)])
 
     # rules_are_restored
 

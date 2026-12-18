@@ -16,15 +16,6 @@ def http_from_anywhere(aws):
     return aws.allows(group, port=80, cidr="0.0.0.0/0")
 
 
-@criterion("An administrator has connected through EC2 Instance Connect.")
-def connected_through_instance_connect(aws):
-    # Each EC2 Instance Connect session sends the EC2 instance a key first.
-    # CloudTrail records that as a SendSSHPublicKey event that names the
-    # EC2 instance's ID.
-    instance = aws.instance(tag=TAG)
-    return aws.event_found("SendSSHPublicKey", instance["InstanceId"])
-
-
 @criterion("Only EC2 Instance Connect can reach the web server over SSH.")
 def ssh_only_from_instance_connect(aws):
     group = aws.security_group(tag=TAG)
